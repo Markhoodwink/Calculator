@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -47,13 +48,21 @@ def api_json(method: str, path: str, body: dict | None = None, token: str | None
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Public-Token"] = token
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        err_body = e.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"HTTP {e.code} on {method} {path}: {err_body}") from e
+
+    for attempt in range(4):
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="replace")
+            if e.code == 429 and attempt < 3:
+                wait_sec = 10 * (attempt + 1)
+                print(f"HTTP 429 on {method} {path}; retrying in {wait_sec}s...")
+                time.sleep(wait_sec)
+                continue
+            raise RuntimeError(f"HTTP {e.code} on {method} {path}: {err_body}") from e
+    raise RuntimeError(f"Exhausted retries on {method} {path}")
 
 
 def main() -> int:
@@ -92,6 +101,7 @@ def main() -> int:
     print("RuStore auth succeeded.")
 
     # 2. Create draft version (inherits existing store metadata), or reuse existing draft if one already exists
+    time.sleep(2)
     try:
         draft_resp = api_json(
             "POST",
@@ -117,6 +127,7 @@ def main() -> int:
         print(f"Reusing existing RuStore draft versionId={version_id}")
 
     # 3. Upload APK to draft
+    time.sleep(2)
     upload_url = (
         f"{BASE_URL}/public/v1/application/{package_name}/version/{version_id}/apk"
         "?servicesType=Unknown&isMainApk=true"
@@ -152,6 +163,7 @@ def main() -> int:
 
     # 4. Optional commit to moderation
     if publish_commit:
+        time.sleep(3)
         commit_resp = api_json(
             "POST",
             f"/public/v1/application/{package_name}/version/{version_id}/commit?priorityUpdate=0",
