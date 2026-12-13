@@ -7,7 +7,7 @@ import org.json.JSONObject
 class HistoryRepository(context: Context) {
     private val prefs = context.getSharedPreferences("mb_cal_history_prefs", Context.MODE_PRIVATE)
     private val _records = mutableListOf<CalculationRecord>()
-    val records: List<CalculationRecord> get() = _records
+    val records: List<CalculationRecord> get() = _records.toList()
 
     init {
         load()
@@ -54,11 +54,15 @@ class HistoryRepository(context: Context) {
             val jsonArr = JSONArray(raw)
             _records.clear()
             for (i in 0 until jsonArr.length()) {
-                val obj = jsonArr.getJSONObject(i)
-                val expr = obj.getString("expr")
-                val res = obj.getString("res")
-                val time = obj.optLong("time", System.currentTimeMillis())
-                _records.add(CalculationRecord(expr, res, time))
+                try {
+                    val obj = jsonArr.getJSONObject(i)
+                    val expr = obj.getString("expr")
+                    val res = obj.getString("res")
+                    val time = obj.optLong("time", System.currentTimeMillis())
+                    _records.add(CalculationRecord(expr, res, time))
+                } catch (_: Exception) {
+                    // Пропускаем повреждённую запись, сохраняя остальную историю
+                }
             }
         } catch (_: Exception) {}
     }

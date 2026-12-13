@@ -104,8 +104,15 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        previewExecutor.shutdown()
-        inequalitySolverManager.cleanup()
+        cancelPendingPreview()
+        mainHandler.removeCallbacksAndMessages(null)
+        previewExecutor.shutdownNow()
+        if (::graphModeManager.isInitialized) {
+            graphModeManager.stopAllAnimations()
+        }
+        if (::inequalitySolverManager.isInitialized) {
+            inequalitySolverManager.cleanup()
+        }
         if (::formulaScannerManager.isInitialized) {
             formulaScannerManager.cleanup()
         }
@@ -122,19 +129,21 @@ class MainActivity : AppCompatActivity() {
         WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
 
         ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { view, insets ->
-            val statusBarInsets = insets.getInsets(WindowInsetsCompat.Type.statusBars())
-            val navBarInsets = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            val systemInsets = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
             view.setPadding(
-                view.paddingLeft,
-                statusBarInsets.top,
-                view.paddingRight,
-                navBarInsets.bottom
+                systemInsets.left,
+                systemInsets.top,
+                systemInsets.right,
+                systemInsets.bottom
             )
             insets
         }
 
-        window.statusBarColor = Color.parseColor("#0A0E17")
-        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+        insetsController.isAppearanceLightStatusBars = false
+        insetsController.isAppearanceLightNavigationBars = false
 
         casioDisplay = findViewById(R.id.casioDisplay)
         tvAngleMode = findViewById(R.id.tvAngleMode)
@@ -466,6 +475,7 @@ class MainActivity : AppCompatActivity() {
 
         btnOpenMenu?.setOnClickListener {
             triggerKeyHaptic(it)
+            layoutCalculator.visibility = View.GONE
             layoutModeHub.visibility = View.VISIBLE
         }
 
@@ -524,6 +534,7 @@ class MainActivity : AppCompatActivity() {
 
         graphModeManager.btnGraphBack.setOnClickListener {
             triggerKeyHaptic(it)
+            graphModeManager.stopAllAnimations()
             layoutGraphMode.visibility = View.GONE
             layoutModeHub.visibility = View.VISIBLE
         }
@@ -637,6 +648,7 @@ class MainActivity : AppCompatActivity() {
                     layoutSystemSolver.visibility = View.GONE
                     layoutModeHub.visibility = View.VISIBLE
                 } else if (layoutGraphMode.visibility == View.VISIBLE) {
+                    graphModeManager.stopAllAnimations()
                     layoutGraphMode.visibility = View.GONE
                     layoutModeHub.visibility = View.VISIBLE
                 } else if (layoutMatrixMode.visibility == View.VISIBLE) {
@@ -1501,11 +1513,11 @@ class MainActivity : AppCompatActivity() {
              .replace("×", " \\cdot ")
 
         val supMap = mapOf(
-            '0' to "0", '1' to "1", '2' to "2", '3' to "3", '4' to "4",
-            '5' to "5", '6' to "6", '7' to "7", '8' to "8", '9' to "9",
-            '-' to "-"
+            '⁰' to "0", '¹' to "1", '²' to "2", '³' to "3", '⁴' to "4",
+            '⁵' to "5", '⁶' to "6", '⁷' to "7", '⁸' to "8", '⁹' to "9",
+            '⁻' to "-", '⁺' to "+"
         )
-        val supRegex = Regex("""[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+""")
+        val supRegex = Regex("""[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+""")
         s = supRegex.replace(s) { match ->
             val converted = match.value.map { supMap[it] ?: it.toString() }.joinToString("")
             "^{$converted}"

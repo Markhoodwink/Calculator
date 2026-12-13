@@ -87,6 +87,7 @@ object TrigSolverEngine {
             return TrigSolveResult(emptyList(), emptyList(), emptyList(), emptyList(), "Введите уравнение")
         }
 
+        val prevDegreeMode = casEngine.isDegreeMode
         casEngine.isDegreeMode = false
         val steps = mutableListOf<String>()
         val detailedSteps = mutableListOf<TrigStep>()
@@ -147,6 +148,8 @@ object TrigSolverEngine {
             TrigSolveResult(generalSeries, intervalRoots, steps, deduplicateTrigSteps(detailedSteps))
         } catch (e: Exception) {
             TrigSolveResult(emptyList(), emptyList(), steps, deduplicateTrigSteps(detailedSteps), "Ошибка: ${e.message ?: "не удалось решить"}")
+        } finally {
+            casEngine.isDegreeMode = prevDegreeMode
         }
     }
 
@@ -171,27 +174,33 @@ object TrigSolverEngine {
             .replace("ctg", "cot")
             .replace("tg", "tan")
 
-        // sin²(x) или sin^2(x) -> (sin(x))^2
-        val supMap = mapOf('⁰' to '0', '¹' to '1', '²' to '2', '³' to '3', '⁴' to '4', '⁵' to '5')
-        for ((sup, dig) in supMap) {
-            s = s.replace("sin$sup(", "(sin(").replace("cos$sup(", "(cos(").replace("tan$sup(", "(tan(").replace("cot$sup(", "(cot(")
+        // sin²(arg) / sin³(arg) -> (sin(arg))^2 / (sin(arg))^3 (с поддержкой всех Unicode степеней ⁰..⁹)
+        val supMap = mapOf(
+            '⁰' to '0', '¹' to '1', '²' to '2', '³' to '3', '⁴' to '4',
+            '⁵' to '5', '⁶' to '6', '⁷' to '7', '⁸' to '8', '⁹' to '9'
+        )
+        val unicodePowCallRegex = Regex("""(sin|cos|tan|cot)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)\(([^()]+)\)""")
+        s = unicodePowCallRegex.replace(s) { m ->
+            val fn = m.groupValues[1]
+            val p = m.groupValues[2].map { supMap[it] ?: it }.joinToString("")
+            val arg = m.groupValues[3]
+            "($fn($arg))^$p"
+        }
+        val unicodePowVarRegex = Regex("""(sin|cos|tan|cot)([⁰¹²³⁴⁵⁶⁷⁸⁹]+)\s*([a-zA-Z])""")
+        s = unicodePowVarRegex.replace(s) { m ->
+            val fn = m.groupValues[1]
+            val p = m.groupValues[2].map { supMap[it] ?: it }.joinToString("")
+            val v = m.groupValues[3]
+            "($fn($v))^$p"
         }
 
         // Regex для sin^2(arg) -> (sin(arg))^2
-        val powRegex = Regex("""(sin|cos|tan|cot)\^([0-9]+)\(([^)]+)\)""")
+        val powRegex = Regex("""(sin|cos|tan|cot)\^([0-9]+)\(([^()]+)\)""")
         s = powRegex.replace(s) { m ->
             val fn = m.groupValues[1]
             val p = m.groupValues[2]
             val arg = m.groupValues[3]
             "($fn($arg))^$p"
-        }
-
-        // Regex для sin²(arg) -> (sin(arg))^2
-        val unicodePowRegex = Regex("""(sin|cos|tan|cot)[²³]\(([^)]+)\)""")
-        s = unicodePowRegex.replace(s) { m ->
-            val fn = m.groupValues[1]
-            val arg = m.groupValues[2]
-            "($fn($arg))^2"
         }
 
         // Также sin^2 x -> (sin(x))^2

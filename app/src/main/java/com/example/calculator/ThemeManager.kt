@@ -52,10 +52,16 @@ object ThemeManager {
         val context = rootLayout.context
         val dp = rootLayout.resources.displayMetrics.density
 
-        // 1. Status Bar
+        // 1. System Bars (Status Bar + Navigation Bar)
         (context as? Activity)?.let { activity ->
-            activity.window.statusBarColor = if (isDark) COLOR_DARK_SCREEN else COLOR_LIGHT_SCREEN
-            WindowCompat.getInsetsController(activity.window, activity.window.decorView).isAppearanceLightStatusBars = !isDark
+            val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+            controller.isAppearanceLightStatusBars = !isDark
+            controller.isAppearanceLightNavigationBars = !isDark
+            @Suppress("DEPRECATION")
+            run {
+                activity.window.statusBarColor = if (isDark) COLOR_DARK_SCREEN else COLOR_LIGHT_SCREEN
+                activity.window.navigationBarColor = if (isDark) COLOR_DARK_SCREEN else COLOR_LIGHT_SCREEN
+            }
         }
 
         // 2. Root Layout

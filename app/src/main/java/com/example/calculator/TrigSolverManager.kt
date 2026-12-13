@@ -124,7 +124,8 @@ class TrigSolverManager(
 
     fun loadFormulaAndSolve(casExpr: String) {
         var cleanExpr = casExpr.trim()
-        cleanExpr = cleanExpr.replace(Regex("""\^\(([^()]+)\)""")) { match ->
+        // Снимаем скобки только у простых атомарных степеней вроде ^(2) или ^(x), сохраняя ^(1/2) и ^(x+1)
+        cleanExpr = cleanExpr.replace(Regex("""\^\(([A-Za-z0-9]+)\)""")) { match ->
             "^" + match.groupValues[1]
         }
         cleanExpr = unwrapDoubleFractions(cleanExpr)
@@ -362,6 +363,7 @@ class TrigSolverManager(
         btnToggleTrigSteps.visibility = View.GONE
         layoutTrigStepsContainer.visibility = View.GONE
         isStepsExpanded = false
+        lastResult = null
         layoutTrigStepsContainer.removeAllViews()
 
         setActiveCell(etTrigEquation)

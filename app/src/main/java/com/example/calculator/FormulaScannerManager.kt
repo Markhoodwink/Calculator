@@ -246,6 +246,9 @@ class FormulaScannerManager(
             if (frameBitmap != null) {
                 val cropRect = scannerCropOverlay.getNormalizedCropRect()
                 val croppedBitmap = preprocessor.cropByNormalizedRect(frameBitmap, cropRect)
+                if (croppedBitmap !== frameBitmap && !frameBitmap.isRecycled) {
+                    frameBitmap.recycle()
+                }
                 startRecognition(croppedBitmap)
             } else {
                 Toast.makeText(activity, "Камера ещё не готова, попробуйте снова", Toast.LENGTH_SHORT).show()
@@ -262,10 +265,15 @@ class FormulaScannerManager(
                 .setTitle("Офлайн-сканер формул")
                 .setMessage("Офлайн-модель Pix2Text-MFR 1.5\nРазмер на устройстве: $sizeMb МБ")
                 .setPositiveButton("Удалить модель") { _, _ ->
-                    ocrEngine.close()
-                    modelManager.deleteModel()
-                    Toast.makeText(activity, "Модель сканера удалена", Toast.LENGTH_SHORT).show()
-                    closeScanner()
+                    ocrExecutor.execute {
+                        ocrEngine.close()
+                        modelManager.deleteModel()
+                        mainHandler.post {
+                            if (activity.isFinishing || activity.isDestroyed) return@post
+                            Toast.makeText(activity, "Модель сканера удалена", Toast.LENGTH_SHORT).show()
+                            closeScanner()
+                        }
+                    }
                 }
                 .setNegativeButton("Закрыть", null)
                 .show()
@@ -289,12 +297,14 @@ class FormulaScannerManager(
             downloadExecutor.execute {
                 val res = modelManager.downloadModelBlocking { p ->
                     mainHandler.post {
+                        if (activity.isFinishing || activity.isDestroyed) return@post
                         pbScannerDownload.progress = p.percent
                         tvScannerDownloadStatus.text = "${p.currentFileLabel} (${p.percent}%)"
                     }
                 }
 
                 mainHandler.post {
+                    if (activity.isFinishing || activity.isDestroyed) return@post
                     if (res.isSuccess) {
                         layoutScannerDownloadStage.visibility = View.GONE
                         Toast.makeText(activity, "Офлайн-сканер установлен!", Toast.LENGTH_SHORT).show()
@@ -996,6 +1006,7 @@ class FormulaScannerManager(
     }
 
     fun cleanup() {
+        mainHandler.removeCallbacksAndMessages(null)
         stopCamera()
         modelManager.cancelDownload()
         ocrExecutor.shutdownNow()

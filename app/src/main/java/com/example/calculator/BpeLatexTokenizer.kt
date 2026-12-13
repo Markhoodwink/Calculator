@@ -68,10 +68,15 @@ class BpeLatexTokenizer(
             return BpeLatexTokenizer(idToTokenMap, specialIdsSet)
         }
 
+        private val KNOWN_SPECIAL_TOKENS = setOf(
+            "<s>", "</s>", "<pad>", "<unk>", "<mask>", "<bos>", "<eos>",
+            "[CLS]", "[SEP]", "[PAD]", "[UNK]", "[MASK]", "[BOS]", "[EOS]"
+        )
+
         fun isDefaultSpecialToken(token: String): Boolean {
-            return token in setOf("<s>", "</s>", "<pad>", "<unk>", "<mask>") ||
-                    (token.startsWith("<") && token.endsWith(">")) ||
-                    (token.startsWith("[") && token.endsWith("]"))
+            if (token in KNOWN_SPECIAL_TOKENS) return true
+            if (token.startsWith("<|") && token.endsWith("|>")) return true
+            return false
         }
     }
 
@@ -194,13 +199,21 @@ object PureJsonParser {
             }
             while (i < len) {
                 skipWs()
+                if (i >= len) break
+                val beforeIdx = i
                 val value = parseValue()
                 list.add(value)
+                if (i == beforeIdx) {
+                    i++ // guard against malformed token infinite loop
+                    break
+                }
                 skipWs()
                 if (i < len && jsonStr[i] == ',') {
                     i++
                 } else if (i < len && jsonStr[i] == ']') {
                     i++
+                    break
+                } else {
                     break
                 }
             }
@@ -233,19 +246,28 @@ object PureJsonParser {
                         if (i + 4 <= len && jsonStr.substring(i, i + 4) == "true") {
                             i += 4
                             true
-                        } else null
+                        } else {
+                            i++
+                            null
+                        }
                     }
                     'f' -> {
                         if (i + 5 <= len && jsonStr.substring(i, i + 5) == "false") {
                             i += 5
                             false
-                        } else null
+                        } else {
+                            i++
+                            null
+                        }
                     }
                     'n' -> {
                         if (i + 4 <= len && jsonStr.substring(i, i + 4) == "null") {
                             i += 4
                             null
-                        } else null
+                        } else {
+                            i++
+                            null
+                        }
                     }
                     else -> if (c.isDigit() || c == '-') parseNumber() else { i++; null }
                 }

@@ -363,9 +363,12 @@ class UnitCircleView @JvmOverloads constructor(
             val lx = cx + pillDist * cosA
             val ly = cy - pillDist * sinA
 
-            // Ограничение плашки внутри видимой области View
-            val left = (lx - pillW / 2f).coerceIn(3f * dp, width - pillW - 3f * dp)
-            val top = (ly - pillH / 2f).coerceIn(3f * dp, height - pillH - 3f * dp)
+            // Ограничение плашки внутри видимой области View (без краша если плашка шире холста)
+            val minPad = 3f * dp
+            val maxLeft = (width - pillW - minPad).coerceAtLeast(minPad)
+            val maxTop = (height - pillH - minPad).coerceAtLeast(minPad)
+            val left = (lx - pillW / 2f).coerceIn(minPad, maxLeft)
+            val top = (ly - pillH / 2f).coerceIn(minPad, maxTop)
             val pillRect = RectF(left, top, left + pillW, top + pillH)
 
             // Рисуем плашку

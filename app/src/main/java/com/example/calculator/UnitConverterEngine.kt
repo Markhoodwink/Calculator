@@ -331,13 +331,14 @@ class UnitConverterEngine {
 
         var fracPartConverted = ""
         if (fracPartStr != null && fracPartStr.isNotEmpty()) {
+            val safeFrac = fracPartStr.take(64)
             val fromBaseBig = BigInteger.valueOf(fromBase.toLong())
             var num = BigInteger.ZERO
-            for (c in fracPartStr) {
+            for (c in safeFrac) {
                 val d = charToValue(c)
                 num = num.multiply(fromBaseBig).add(BigInteger.valueOf(d.toLong()))
             }
-            val den = fromBaseBig.pow(fracPartStr.length)
+            val den = fromBaseBig.pow(safeFrac.length)
 
             if (num > BigInteger.ZERO) {
                 val toBaseBig = BigInteger.valueOf(toBase.toLong())
@@ -396,7 +397,7 @@ class UnitConverterEngine {
         if (cat.id == "numeral_systems") {
             val fromUnit = cat.units.find { it.id == fromUnitId } ?: cat.units.first()
             val toUnit = cat.units.find { it.id == toUnitId } ?: cat.units.first()
-            val inputStr = if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
+            val inputStr = BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
             val resStr = try {
                 convertBase(inputStr, fromUnit.base, toUnit.base)
             } catch (_: Exception) {
@@ -430,7 +431,7 @@ class UnitConverterEngine {
         val cat = getCategory(categoryId) ?: return emptyList()
         if (cat.id == "numeral_systems") {
             val fromUnit = cat.units.find { it.id == fromUnitId } ?: cat.units.first()
-            val inputStr = if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
+            val inputStr = BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
             return cat.units.map { unit ->
                 val formatted = try {
                     convertBase(inputStr, fromUnit.base, unit.base)
@@ -461,10 +462,20 @@ class UnitConverterEngine {
 
         val absVal = abs(value)
 
-        // Extremely small or large numbers: use scientific notation
+        // Extremely small or large numbers: use clean scientific notation without trailing zeros
         if ((absVal < 1e-6 && absVal > 0) || absVal >= 1e9) {
-            val formatted = String.format(Locale.US, "%.6e", value)
-            return formatted.replace("e+", "e").replace("e-0", "e-").replace("e0", "e")
+            val raw = String.format(Locale.US, "%.6e", value)
+            val parts = raw.split("e", "E")
+            if (parts.size == 2) {
+                val mantissa = try {
+                    BigDecimal(parts[0]).stripTrailingZeros().toPlainString()
+                } catch (_: Exception) {
+                    parts[0]
+                }
+                val exp = parts[1].toIntOrNull()
+                return if (exp != null) "${mantissa}e$exp" else raw
+            }
+            return raw.replace("e+", "e").replace("e-0", "e-").replace("e0", "e")
         }
 
         // Standard range: use BigDecimal to clean up floating point artifacts

@@ -27,7 +27,7 @@ class EquationSystemSolver(
 
     companion object {
         private val RESERVED_FUNCS = setOf(
-            "sin", "cos", "tan", "asin", "acos", "atan",
+            "sin", "cos", "tan", "tg", "cot", "ctg", "asin", "acos", "atan",
             "log", "ln", "sqrt", "cbrt", "fact", "abs"
         )
 
@@ -163,6 +163,33 @@ class EquationSystemSolver(
                     isLinearSystem = false
                     break
                 }
+
+                // Дополнительная проверка в нецелых контрольных точках (исключает полиномы вроде x(x-1)(x-2)(x+1))
+                val testMap3 = sortedVars.mapIndexed { idx, v ->
+                    v to Fraction((3 * idx + 1).toLong(), 3L)
+                }.toMap()
+                var expected3: Fraction = cFrac
+                for (j in 0 until n) {
+                    expected3 = (expected3 + (matrixA[i][j] * testMap3.getValue(sortedVars[j]))).simplify()
+                }
+                val actual3 = evalNodeFraction(node, testMap3)
+                if (actual3 == null || actual3.simplify() != expected3.simplify()) {
+                    isLinearSystem = false
+                    break
+                }
+
+                val testMap4 = sortedVars.mapIndexed { idx, v ->
+                    v to Fraction((-7 * idx - 3).toLong(), 7L)
+                }.toMap()
+                var expected4: Fraction = cFrac
+                for (j in 0 until n) {
+                    expected4 = (expected4 + (matrixA[i][j] * testMap4.getValue(sortedVars[j]))).simplify()
+                }
+                val actual4 = evalNodeFraction(node, testMap4)
+                if (actual4 == null || actual4.simplify() != expected4.simplify()) {
+                    isLinearSystem = false
+                    break
+                }
             }
 
             // 4. Решение линейной системы методом подстановки / последовательного исключения
@@ -205,7 +232,7 @@ class EquationSystemSolver(
         when (node) {
             is CasEngine.Node.Variable -> {
                 val name = node.name
-                if (!CasEngine.isConstant(name) && !RESERVED_FUNCS.contains(name.lowercase())) {
+                if (!CasEngine.isMathConstant(name) && !RESERVED_FUNCS.contains(name.lowercase())) {
                     set.add(name)
                 }
             }
@@ -254,11 +281,12 @@ class EquationSystemSolver(
         return when (node) {
             is CasEngine.Node.Num -> node.value
             is CasEngine.Node.Variable -> {
-                val constVal = CasEngine.getConstantValue(node.name)
-                if (constVal != null) {
-                    Fraction.fromDouble(constVal)
+                val varVal = vars[node.name]
+                if (varVal != null) {
+                    varVal
                 } else {
-                    vars[node.name]
+                    val constVal = CasEngine.getConstantValue(node.name)
+                    if (constVal != null) Fraction.fromDouble(constVal) else null
                 }
             }
             is CasEngine.Node.Add -> {
@@ -320,9 +348,9 @@ class EquationSystemSolver(
             is CasEngine.Node.Num -> node.value.toDouble()
             is CasEngine.Node.Approx -> node.value
             is CasEngine.Node.Variable -> {
-                val constVal = CasEngine.getConstantValue(node.name)
-                if (constVal != null) constVal
-                else vars[node.name] ?: Double.NaN
+                val varVal = vars[node.name]
+                if (varVal != null) varVal
+                else CasEngine.getConstantValue(node.name) ?: Double.NaN
             }
             is CasEngine.Node.Add -> evalNodeDouble(node.l, vars) + evalNodeDouble(node.r, vars)
             is CasEngine.Node.Sub -> evalNodeDouble(node.l, vars) - evalNodeDouble(node.r, vars)
@@ -347,7 +375,15 @@ class EquationSystemSolver(
                 when (node.fn.lowercase()) {
                     "sin" -> sin(if (casEngine.isDegreeMode) Math.toRadians(a) else a)
                     "cos" -> cos(if (casEngine.isDegreeMode) Math.toRadians(a) else a)
-                    "tan" -> tan(if (casEngine.isDegreeMode) Math.toRadians(a) else a)
+                    "tan", "tg" -> {
+                        val rad = if (casEngine.isDegreeMode) Math.toRadians(a) else a
+                        if (abs(cos(rad)) < 1e-15) Double.NaN else tan(rad)
+                    }
+                    "cot", "ctg" -> {
+                        val rad = if (casEngine.isDegreeMode) Math.toRadians(a) else a
+                        val s = sin(rad)
+                        if (abs(s) < 1e-15) Double.NaN else cos(rad) / s
+                    }
                     "asin" -> if (a in -1.0..1.0) { val r = asin(a); if (casEngine.isDegreeMode) Math.toDegrees(r) else r } else Double.NaN
                     "acos" -> if (a in -1.0..1.0) { val r = acos(a); if (casEngine.isDegreeMode) Math.toDegrees(r) else r } else Double.NaN
                     "atan" -> { val r = atan(a); if (casEngine.isDegreeMode) Math.toDegrees(r) else r }
@@ -355,6 +391,15 @@ class EquationSystemSolver(
                     "log" -> if (a > 0) log10(a) else Double.NaN
                     "cbrt" -> cbrt(a)
                     "abs" -> abs(a)
+                    "fact" -> {
+                        if (a < 0.0 || a > 170.0 || a != floor(a)) Double.NaN
+                        else {
+                            var res = 1.0
+                            val n = a.toInt()
+                            for (k in 2..n) res *= k
+                            res
+                        }
+                    }
                     else -> Double.NaN
                 }
             }

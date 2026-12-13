@@ -112,7 +112,6 @@ class OcrModelManager(private val context: Context) {
 
     fun cancelDownload() {
         isCancelled.set(true)
-        cleanupPartFiles()
     }
 
     private fun cleanupPartFiles() {
@@ -172,10 +171,14 @@ class OcrModelManager(private val context: Context) {
                 partFile.delete()
             }
 
+            val bytesBeforeThisFile = cumulativeBytesDownloaded
             try {
                 downloadSingleFileWithFallback(
                     fileName = fileName,
                     destPartFile = partFile,
+                    onResetFileProgress = {
+                        cumulativeBytesDownloaded = bytesBeforeThisFile
+                    },
                     onBytesRead = { bytesJustRead ->
                         if (isCancelled.get()) {
                             throw CancellationException("Загрузка отменена")
@@ -233,6 +236,7 @@ class OcrModelManager(private val context: Context) {
     private fun downloadSingleFileWithFallback(
         fileName: String,
         destPartFile: File,
+        onResetFileProgress: () -> Unit,
         onBytesRead: (Int) -> Unit
     ): Long {
         val primaryUrl = getPrimaryUrl(fileName)
@@ -243,6 +247,7 @@ class OcrModelManager(private val context: Context) {
         } catch (e: Exception) {
             if (isCancelled.get()) throw e
             if (destPartFile.exists()) destPartFile.delete()
+            onResetFileProgress()
             downloadFromUrl(fallbackUrl, destPartFile, onBytesRead)
         }
     }
@@ -255,6 +260,7 @@ class OcrModelManager(private val context: Context) {
         val conn = openConnectionFollowingRedirects(urlString)
         var bytesWritten = 0L
         try {
+            val expectedLength = conn.contentLengthLong
             conn.inputStream.use { input ->
                 FileOutputStream(destPartFile).use { output ->
                     val buffer = ByteArray(16 * 1024)
@@ -270,6 +276,9 @@ class OcrModelManager(private val context: Context) {
                     output.flush()
                 }
             }
+            if (expectedLength > 0L && bytesWritten != expectedLength) {
+                throw IOException("Неполная загрузка файла ($bytesWritten из $expectedLength байт)")
+            }
         } finally {
             conn.disconnect()
         }
@@ -283,6 +292,9 @@ class OcrModelManager(private val context: Context) {
 
         while (hops < maxHops) {
             val url = URL(currentUrl)
+            if (!url.protocol.equals("https", ignoreCase = true)) {
+                throw IOException("Небезопасный протокол загрузки: ${url.protocol}")
+            }
             val conn = url.openConnection() as HttpURLConnection
             conn.connectTimeout = 20_000
             conn.readTimeout = 30_000
@@ -299,9 +311,15 @@ class OcrModelManager(private val context: Context) {
                 )
             ) {
                 val location = conn.getHeaderField("Location")
-                    ?: throw IOException("HTTP $status перенаправление без заголовка Location")
                 conn.disconnect()
-                currentUrl = URL(URL(currentUrl), location).toString()
+                if (location.isNullOrBlank()) {
+                    throw IOException("HTTP $status перенаправление без заголовка Location")
+                }
+                val nextUrl = URL(url, location)
+                if (!nextUrl.protocol.equals("https", ignoreCase = true)) {
+                    throw IOException("Отклонено понижение протокола при перенаправлении: ${nextUrl.protocol}")
+                }
+                currentUrl = nextUrl.toString()
                 hops++
             } else if (status == HttpURLConnection.HTTP_OK) {
                 return conn

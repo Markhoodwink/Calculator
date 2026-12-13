@@ -93,6 +93,7 @@ object UpdateChecker {
         val jsonList = PureJsonParser.parse(jsonArrayStr) as? List<*> ?: return null
         val versionRegex = Regex("""^[vV]?\d+(\.\d+)*$""")
 
+        var bestRelease: ReleaseUpdateInfo? = null
         for (itemObj in jsonList) {
             val item = itemObj as? Map<*, *> ?: continue
             val isDraft = item["draft"] as? Boolean ?: false
@@ -105,7 +106,10 @@ object UpdateChecker {
             val remoteVersionName = tagName.removePrefix("v").removePrefix("V")
 
             if (compareVersions(remoteVersionName, currentVersion) <= 0) {
-                return null
+                continue
+            }
+            if (bestRelease != null && compareVersions(remoteVersionName, bestRelease.versionName) <= 0) {
+                continue
             }
 
             val htmlUrl = item["html_url"] as? String ?: ""
@@ -127,7 +131,7 @@ object UpdateChecker {
 
             val cleanNotes = cleanReleaseNotes(body)
 
-            return ReleaseUpdateInfo(
+            bestRelease = ReleaseUpdateInfo(
                 tagName = tagName,
                 versionName = remoteVersionName,
                 releaseNotes = cleanNotes,
@@ -135,8 +139,10 @@ object UpdateChecker {
                 htmlUrl = htmlUrl
             )
         }
-        return null
+        return bestRelease
     }
+
+    private const val UPDATE_CHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L
 
     fun checkForUpdateAsync(activity: AppCompatActivity) {
         val currentVersion = try {
@@ -147,12 +153,18 @@ object UpdateChecker {
         }
 
         val prefs = activity.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val lastCheckTs = prefs.getLong("last_update_check_ts", 0L)
+        if (now - lastCheckTs < UPDATE_CHECK_COOLDOWN_MS) {
+            return
+        }
         val skippedVersion = prefs.getString("skipped_update_version", null)
 
         Thread {
+            var conn: HttpURLConnection? = null
             try {
                 val url = URL("https://api.github.com/repos/Markhoodwink/Calculator/releases?per_page=10")
-                val conn = url.openConnection() as HttpURLConnection
+                conn = url.openConnection() as HttpURLConnection
                 conn.connectTimeout = 4000
                 conn.readTimeout = 4000
                 conn.requestMethod = "GET"
@@ -160,6 +172,7 @@ object UpdateChecker {
                 conn.setRequestProperty("User-Agent", "MB-CAL-Android")
 
                 if (conn.responseCode == HttpURLConnection.HTTP_OK) {
+                    prefs.edit().putLong("last_update_check_ts", System.currentTimeMillis()).apply()
                     val jsonStr = conn.inputStream.bufferedReader().use { it.readText() }
                     val info = parseLatestAppRelease(jsonStr, currentVersion)
                     if (info != null && info.versionName != skippedVersion) {
@@ -172,6 +185,8 @@ object UpdateChecker {
                 }
             } catch (_: Throwable) {
                 // Completely silent on offline state, timeout, or errors
+            } finally {
+                conn?.disconnect()
             }
         }.apply {
             isDaemon = true
@@ -422,8 +437,10 @@ object UpdateChecker {
             }
             bindCrispKey(isHeavy = true) {
                 try {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl))
-                    activity.startActivity(intent)
+                    if (info.downloadUrl.startsWith("https://", ignoreCase = true)) {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(info.downloadUrl))
+                        activity.startActivity(intent)
+                    }
                 } catch (_: Exception) {}
                 dialog.dismiss()
             }

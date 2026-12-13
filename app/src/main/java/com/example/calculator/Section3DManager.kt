@@ -97,7 +97,12 @@ class Section3DManager(
         activePolyId = polyId
         val poly = Section3DEngine.getPolyhedron(polyId) ?: return
         section3DView.polyhedron = poly
+        stylePolyChips(polyId)
+        loadPresetsForActivePolyhedron()
+        updateUIState()
+    }
 
+    private fun stylePolyChips(polyId: String) {
         val polyChips = listOf(
             chipPolyCube to "cube",
             chipPolyBox to "box",
@@ -123,9 +128,6 @@ class Section3DManager(
                 }
             }
         }
-
-        loadPresetsForActivePolyhedron()
-        updateUIState()
     }
 
     private fun loadPresetsForActivePolyhedron() {
@@ -329,6 +331,9 @@ class Section3DManager(
         cardSectionControls.setCardBackgroundColor(if (isDark) Color.parseColor("#0F172A") else Color.parseColor("#FFFFFF"))
         cardSectionControls.strokeColor = if (isDark) Color.parseColor("#1E293B") else Color.parseColor("#CBD5E1")
 
-        updatePolySelection(activePolyId)
+        // Сохраняем текущее сечение и выбранные точки при смене темы
+        stylePolyChips(activePolyId)
+        loadPresetsForActivePolyhedron()
+        updateUIState()
     }
 }

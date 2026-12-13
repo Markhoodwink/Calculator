@@ -323,6 +323,7 @@ class GraphModeManager(
             val nextIdx = if (curIdx >= 0) (curIdx + 1) % PALETTE.size else 0
             item.color = PALETTE[nextIdx]
             updateVisibilityCircle(visibilityView, item.color, item.visible)
+            activeSeriesItem = item
             setActiveField(item.editText)
             plotAll(silent = true)
             true
@@ -378,11 +379,13 @@ class GraphModeManager(
         updateSeriesScrollHeight()
         updateAddButtonState()
 
-        if (activeSeriesItem == item) {
+        if (activeSeriesItem == item || activeEditText == item.editText) {
             val fallback = seriesList.lastOrNull()
             activeSeriesItem = fallback
             if (fallback != null) {
                 setActiveField(fallback.editText)
+            } else {
+                activeEditText = null
             }
         }
 
@@ -489,6 +492,9 @@ class GraphModeManager(
                 containerParameterSliders.addView(row)
                 paramSliderViews[param] = row
             }
+        }
+        if (!isPlot) {
+            rebuildTable()
         }
     }
 
@@ -697,7 +703,7 @@ class GraphModeManager(
         }
     }
 
-    private fun stopAllAnimations() {
+    fun stopAllAnimations() {
         activeAnimParam?.let { stopAnimation(it) }
     }
 
@@ -1281,11 +1287,21 @@ class GraphModeManager(
 
         val maxRows = 100
         val totalDelta = abs(end - start)
-        val stepsCount = min(maxRows, floor(totalDelta / step).toInt() + 1)
+        val rawSteps = floor(totalDelta / step)
+        val stepsCount = if (rawSteps.isNaN() || rawSteps.isInfinite() || rawSteps >= maxRows) {
+            maxRows
+        } else {
+            min(maxRows, rawSteps.toInt() + 1).coerceAtLeast(1)
+        }
         val sign = if (start <= end) 1.0 else -1.0
         val actualStep = step * sign
 
         val context = rootLayout.context
+        val isDark = ThemeManager.isDarkTheme(context)
+        val rowBgEven = if (isDark) Color.parseColor("#0F172A") else Color.parseColor("#FFFFFF")
+        val rowBgOdd = if (isDark) Color.parseColor("#162032") else Color.parseColor("#F8FAFC")
+        val dividerColor = if (isDark) Color.parseColor("#334155") else Color.parseColor("#CBD5E1")
+        val xTextColor = if (isDark) Color.parseColor("#38BDF8") else Color.parseColor("#0284C7")
         val dp = context.resources.displayMetrics.density
 
         for (i in 0 until stepsCount) {
@@ -1304,21 +1320,21 @@ class GraphModeManager(
                     (34 * dp).toInt()
                 )
                 val isEven = (i % 2 == 0)
-                setBackgroundColor(if (isEven) Color.parseColor("#0F172A") else Color.parseColor("#162032"))
+                setBackgroundColor(if (isEven) rowBgEven else rowBgOdd)
                 setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
             }
 
             val tvX = TextView(context).apply {
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 text = formatTableVal(x)
-                setTextColor(Color.parseColor("#38BDF8"))
+                setTextColor(xTextColor)
                 textSize = 13f
                 typeface = Typeface.MONOSPACE
             }
 
             val divider = View(context).apply {
                 layoutParams = LinearLayout.LayoutParams((1 * dp).toInt(), LinearLayout.LayoutParams.MATCH_PARENT)
-                setBackgroundColor(Color.parseColor("#334155"))
+                setBackgroundColor(dividerColor)
             }
 
             val tvY = TextView(context).apply {
@@ -1342,6 +1358,9 @@ class GraphModeManager(
         if (v.isNaN()) return "NaN"
         if (v.isInfinite()) return if (v > 0) "+∞" else "-∞"
         if (abs(v) < 1e-12) return "0"
+        if (abs(v) >= 1e9 || abs(v) < 1e-4) {
+            return CasEngine.Fraction.formatDoubleNorm1(v)
+        }
         val r = round(v * 10000.0) / 10000.0
         return if (r == floor(r)) {
             r.toLong().toString()

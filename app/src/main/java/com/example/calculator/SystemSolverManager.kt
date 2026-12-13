@@ -279,6 +279,10 @@ class SystemSolverManager(
     }
 
     fun setActiveCell(cell: EditText) {
+        if (activeCell == cell && cell.isFocused) {
+            setKeypadVisible(true)
+            return
+        }
         if (activeCell != cell) {
             activeCell?.background = getCellBackground(false)
             activeCell = cell

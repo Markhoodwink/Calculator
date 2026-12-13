@@ -245,6 +245,13 @@ class GraphView @JvmOverloads constructor(
     private var ineqBitmap: Bitmap? = null
     private var ineqPixels: IntArray? = null
 
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        ineqBitmap?.let { if (!it.isRecycled) it.recycle() }
+        ineqBitmap = null
+        ineqPixels = null
+    }
+
     // --- Преобразования координат ---
     private fun toScreenX(mx: Double, w: Float): Float = (w / 2.0 + (mx - centerX) * pixelsPerUnit).toFloat()
     private fun toScreenY(my: Double, h: Float): Float = (h / 2.0 - (my - centerY) * pixelsPerUnit).toFloat()
@@ -403,6 +410,7 @@ class GraphView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
                 if (isTracing) {
                     isTracing = false
                     invalidate()

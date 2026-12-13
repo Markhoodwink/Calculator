@@ -66,7 +66,7 @@ class CasioDisplayView @JvmOverloads constructor(
                         val numRaw = if (item.num.isEmpty() || item.num.toRawString().isBlank()) "0" else item.num.toRawString()
                         val denRaw = if (item.den.isEmpty() || item.den.toRawString().isBlank()) "1" else item.den.toRawString()
                         val trimmedW = wholeRaw.trim()
-                        if (trimmedW.startsWith("-")) {
+                        if (trimmedW.matches(Regex("""^-\d+(\.\d+)?$"""))) {
                             val posW = trimmedW.substring(1).ifBlank { "0" }
                             sb.append("-(( $posW )+($numRaw)/($denRaw))")
                         } else {
@@ -241,8 +241,10 @@ class CasioDisplayView @JvmOverloads constructor(
     }
 
     private var isCursorVisible = true
+    private var longPressTriggered = false
     private val blinkRunnable = object : Runnable {
         override fun run() {
+            if (!isAttachedToWindow || !isShown || !hasWindowFocus()) return
             isCursorVisible = !isCursorVisible
             invalidate()
             postDelayed(this, 500)
@@ -252,7 +254,11 @@ class CasioDisplayView @JvmOverloads constructor(
     init {
         isClickable = true
         isLongClickable = true
-        post(blinkRunnable)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        updateBlinkState()
     }
 
     override fun onDetachedFromWindow() {
@@ -260,10 +266,30 @@ class CasioDisplayView @JvmOverloads constructor(
         removeCallbacks(blinkRunnable)
     }
 
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        updateBlinkState()
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        updateBlinkState()
+    }
+
+    private fun updateBlinkState() {
+        removeCallbacks(blinkRunnable)
+        if (isAttachedToWindow && isShown && hasWindowFocus()) {
+            isCursorVisible = true
+            postDelayed(blinkRunnable, 500)
+        }
+    }
+
     private fun resetCursorBlink() {
         isCursorVisible = true
         removeCallbacks(blinkRunnable)
-        postDelayed(blinkRunnable, 500)
+        if (isAttachedToWindow && isShown) {
+            postDelayed(blinkRunnable, 500)
+        }
         invalidate()
     }
 
@@ -1101,14 +1127,17 @@ class CasioDisplayView @JvmOverloads constructor(
             'x' to 'ˣ', 'y' to 'ʸ', 'z' to 'ᶻ'
         )
 
-        // 1. Handle ^(...)
-        val parenRegex = Regex("""\^\(([^)]+)\)""")
+        // 1. Handle ^(...) only when every non-space character inside has a valid superscript glyph
+        //    and there are no nested parentheses (keeps e^(π), 2^(√2), 2^(x+(1/2)) readable and unambiguous)
+        val parenRegex = Regex("""\^\(([^()]+)\)""")
         var result = parenRegex.replace(text) { match ->
             val inner = match.groupValues[1].trim()
-            val converted = inner.mapNotNull { c ->
-                if (c == ' ') null else supMap[c] ?: c
-            }.joinToString("")
-            converted
+            val compact = inner.filter { it != ' ' }
+            if (compact.isNotEmpty() && compact.all { supMap.containsKey(it) }) {
+                compact.map { supMap[it]!! }.joinToString("")
+            } else {
+                match.value
+            }
         }
 
         // 2. Handle ^{...} or ^[+-]?\d+
@@ -1175,15 +1204,29 @@ class CasioDisplayView @JvmOverloads constructor(
     fun parseResultFraction(expr: String): Boolean {
         var depth = 0
         var slashIdx = -1
+        var slashCount = 0
+        var hasTopLevelAddSub = false
         for (i in expr.indices) {
-            when (expr[i]) {
+            val ch = expr[i]
+            when (ch) {
                 '(', '{' -> depth++
                 ')', '}' -> depth--
-                '/' -> if (depth == 0) { slashIdx = i; break }
+                '/' -> if (depth == 0) {
+                    if (slashIdx == -1) slashIdx = i
+                    slashCount++
+                }
+                '+', '-', '−' -> if (depth == 0) {
+                    // Разрешаем только унарный знак в начале выражения или сразу после '/'
+                    val prevNonSpace = expr.substring(0, i).trimEnd().lastOrNull()
+                    val isUnary = prevNonSpace == null || prevNonSpace == '/' || prevNonSpace == '('
+                    if (!isUnary) {
+                        hasTopLevelAddSub = true
+                    }
+                }
             }
         }
 
-        if (slashIdx != -1) {
+        if (slashIdx != -1 && slashCount == 1 && !hasTopLevelAddSub) {
             val numRaw = stripOuterParens(expr.substring(0, slashIdx)).trim()
             val den = stripOuterParens(expr.substring(slashIdx + 1)).trim()
 
@@ -1263,8 +1306,22 @@ class CasioDisplayView @JvmOverloads constructor(
                     if (bal == 0) { allEnclosed = false; break }
                 }
                 if (allEnclosed) {
-                    rest = rest.substring(1, rest.length - 1).trim()
-                    s = sign + rest
+                    val inner = rest.substring(1, rest.length - 1).trim()
+                    var innerDepth = 0
+                    var hasTopLevelSum = false
+                    for (k in inner.indices) {
+                        when (inner[k]) {
+                            '(' -> innerDepth++
+                            ')' -> innerDepth--
+                            '+', '-', '−' -> if (innerDepth == 0 && k > 0) {
+                                hasTopLevelSum = true
+                                break
+                            }
+                        }
+                    }
+                    if (!hasTopLevelSum) {
+                        s = sign + inner
+                    }
                 }
             }
         }
@@ -2565,6 +2622,7 @@ class CasioDisplayView @JvmOverloads constructor(
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onLongPress(e: MotionEvent) {
             if (!isHorizontalDragging && !isVerticalSwiping) {
+                longPressTriggered = true
                 performLongClick()
             }
         }
@@ -2582,6 +2640,7 @@ class CasioDisplayView @JvmOverloads constructor(
                 dragStartResultScrollX = resultScrollX
                 isHorizontalDragging = false
                 isVerticalSwiping = false
+                longPressTriggered = false
                 isTouchInResultArea = event.y >= getResultBoundaryY()
                 resetCursorBlink()
             }
@@ -2614,7 +2673,7 @@ class CasioDisplayView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_UP -> {
                 parent?.requestDisallowInterceptTouchEvent(false)
-                if (!isHorizontalDragging && !isVerticalSwiping) {
+                if (!isHorizontalDragging && !isVerticalSwiping && !longPressTriggered) {
                     if (event.y < getResultBoundaryY()) {
                         if (_hasResult) {
                             clearResult()
@@ -2656,6 +2715,7 @@ class CasioDisplayView @JvmOverloads constructor(
                 parent?.requestDisallowInterceptTouchEvent(false)
                 isHorizontalDragging = false
                 isVerticalSwiping = false
+                longPressTriggered = false
             }
         }
         return true
@@ -2688,28 +2748,40 @@ class CasioDisplayView @JvmOverloads constructor(
 
             val matchedPairs = mutableListOf<Pair<Int, Int>>()
 
-            // 1. Match '(' and ')'
+            // 1. Match '(' and ')' (tracking function calls like "sin(" with sentinel -1 so their ')' doesn't hijack outer '(')
             val parenStack = mutableListOf<Int>()
             for (i in 0 until n) {
                 val t = tokens[i]
                 if (t == "(") {
                     parenStack.add(i)
+                } else if (t != null && t.endsWith("(")) {
+                    parenStack.add(-1)
                 } else if (t == ")") {
                     if (parenStack.isNotEmpty()) {
                         val openIdx = parenStack.removeAt(parenStack.size - 1)
-                        matchedPairs.add(Pair(openIdx, i))
+                        if (openIdx >= 0) {
+                            matchedPairs.add(Pair(openIdx, i))
+                        }
                     }
                 }
             }
 
             // 2. Match '|' and '|'
             val pipeStack = mutableListOf<Int>()
-            val openingTokens = setOf("(", "|", "+", "-", "*", "/", "=", ",", "^", "sqrt", "log", "cbrt")
+            val openingTokens = setOf(
+                "(", "|", "+", "-", "−", "–", "*", "·", "×", "/", "÷",
+                "=", "<", ">", "≤", "≥", ",", "^", " ", "sqrt", "log", "cbrt"
+            )
             for (i in 0 until n) {
                 val t = tokens[i]
                 if (t == "|") {
-                    val prev = if (i > 0) tokens[i - 1] else null
-                    val isOpeningContext = pipeStack.isEmpty() || (prev != null && prev in openingTokens)
+                    var prevIdx = i - 1
+                    while (prevIdx >= 0 && tokens[prevIdx]?.isBlank() == true) prevIdx--
+                    val prev = if (prevIdx >= 0) tokens[prevIdx] else null
+                    // Note: tokens[prevIdx] == null represents a non-text MathItem (Fraction/Sqrt/etc.), which is an operand, NOT an opening context!
+                    val isOpeningContext = pipeStack.isEmpty() ||
+                            prevIdx < 0 ||
+                            (prev != null && (prev in openingTokens || prev.endsWith("(")))
                     if (isOpeningContext) {
                         pipeStack.add(i)
                     } else {

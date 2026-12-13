@@ -1160,15 +1160,7 @@ object InequalitySolverEngine {
         val minInt = ceil(a).toLong()
         val maxInt = floor(b).toLong()
         if (minInt <= maxInt) {
-            var bestInt = minInt
-            var minDiff = abs(minInt.toDouble() - mid)
-            for (k in minInt..maxInt) {
-                val diff = abs(k.toDouble() - mid)
-                if (diff < minDiff) {
-                    minDiff = diff
-                    bestInt = k
-                }
-            }
+            val bestInt = round(mid).toLong().coerceIn(minInt, maxInt)
             return bestInt.toDouble()
         }
 
@@ -1176,17 +1168,8 @@ object InequalitySolverEngine {
         val minHalf = ceil(a * 2.0).toLong()
         val maxHalf = floor(b * 2.0).toLong()
         if (minHalf <= maxHalf) {
-            var bestHalf = minHalf.toDouble() / 2.0
-            var minDiff = abs(bestHalf - mid)
-            for (k in minHalf..maxHalf) {
-                val valHalf = k.toDouble() / 2.0
-                val diff = abs(valHalf - mid)
-                if (diff < minDiff) {
-                    minDiff = diff
-                    bestHalf = valHalf
-                }
-            }
-            return bestHalf
+            val bestHalf = round(mid * 2.0).toLong().coerceIn(minHalf, maxHalf)
+            return bestHalf.toDouble() / 2.0
         }
         return mid
     }

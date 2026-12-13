@@ -146,7 +146,7 @@ class HistoryBottomSheet(
             holder.tvTimestamp.setTextColor(secColor)
 
             holder.tvLabelExpression.setTextColor(secColor)
-            holder.tvExpression.text = formatExpressionForDisplay(item.expression)
+            holder.tvExpression.text = HistoryBottomSheet.formatExpressionForDisplay(item.expression)
             holder.tvExpression.setTextColor(exprColor)
 
             holder.tvLabelResult.setTextColor(secColor)
@@ -167,8 +167,10 @@ class HistoryBottomSheet(
             items = newItems
             notifyDataSetChanged()
         }
+    }
 
-        private fun formatExpressionForDisplay(raw: String): String {
+    companion object {
+        internal fun formatExpressionForDisplay(raw: String): String {
             if (raw.isBlank()) return raw
 
             // 1. Смешанные дроби: ((w)+(n)/(d)) -> w n/d
@@ -177,23 +179,37 @@ class HistoryBottomSheet(
                 "${m.groupValues[1]} ${m.groupValues[2]}/${m.groupValues[3]}"
             }
 
-            // 2. Обыкновенные дроби: ((n)/(d)) -> n/d
+            fun isAtomicTerm(part: String): Boolean {
+                val p = part.trim()
+                if (p.isEmpty()) return true
+                return !p.drop(1).any { it == '+' || it == '-' || it == '−' }
+            }
+
+            // 2. Обыкновенные дроби: ((n)/(d)) -> n/d (сохраняя скобки для составных числителя/знаменателя)
             val fracPattern = """\(\(\s*([^()]+)\s*\)/\(\s*([^()]+)\s*\)\)""".toRegex()
             s = fracPattern.replace(s) { m ->
-                "${m.groupValues[1]}/${m.groupValues[2]}"
+                val num = m.groupValues[1].trim()
+                val den = m.groupValues[2].trim()
+                val numFmt = if (isAtomicTerm(num)) num else "($num)"
+                val denFmt = if (isAtomicTerm(den)) den else "($den)"
+                "$numFmt/$denFmt"
             }
 
-            // 3. Дробь вида (n)/(d) -> n/d
+            // 3. Дробь вида (n)/(d) -> n/d (сохраняя скобки для составных числителя/знаменателя)
             val altFracPattern = """\(\s*([^()]+)\s*\)/\(\s*([^()]+)\s*\)""".toRegex()
             s = altFracPattern.replace(s) { m ->
-                "${m.groupValues[1]}/${m.groupValues[2]}"
+                val num = m.groupValues[1].trim()
+                val den = m.groupValues[2].trim()
+                val numFmt = if (isAtomicTerm(num)) num else "($num)"
+                val denFmt = if (isAtomicTerm(den)) den else "($den)"
+                "$numFmt/$denFmt"
             }
 
-            // 4. Операторы и степени
+            // 4. Операторы и степени (не портим многозначные показатели вроде 2^20 или x^32)
             return s
                 .replace("*", "·")
-                .replace("^2", "²")
-                .replace("^3", "³")
+                .replace(Regex("""\^2(?!\d)"""), "²")
+                .replace(Regex("""\^3(?!\d)"""), "³")
                 .replace(Regex("""\s+"""), " ")
                 .trim()
         }

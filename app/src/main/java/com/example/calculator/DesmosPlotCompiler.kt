@@ -12,9 +12,11 @@ sealed class CompiledPlot {
 object DesmosPlotCompiler {
 
     private val KNOWN_FUNCS = setOf(
-        "sin", "cos", "tan", "asin", "acos", "atan",
+        "sin", "cos", "tan", "tg", "cot", "ctg", "asin", "acos", "atan",
         "log", "ln", "sqrt", "cbrt", "abs", "fact"
     )
+
+    private val FUNC_HEADER_NAMES = setOf("f(x)", "y(x)", "g(y)", "x(y)")
 
     /**
      * Извлечение всех свободных параметров из формулы (все буквы кроме x, y, функций и констант).
@@ -28,6 +30,7 @@ object DesmosPlotCompiler {
         val result = mutableSetOf<String>()
         val parts = clean.split(Regex("""<=|>=|<|>|=""")).map { it.trim() }.filter { it.isNotEmpty() }
         for (part in parts) {
+            if (parts.size == 2 && part.lowercase() in FUNC_HEADER_NAMES) continue
             try {
                 val ast = CasEngine.Parser(part).parse()
                 result.addAll(findParameters(ast))
@@ -153,12 +156,12 @@ object DesmosPlotCompiler {
                 }
             }
 
-            // 3. Выражения без знака '=' (по умолчанию y = f(x))
+            // 3. Выражения без знака '=' (по умолчанию y = f(x), либо x = g(y) если зависит только от y)
             val ast = CasEngine.Parser(clean).parse()
             if (!ast.containsVar("y")) {
                 CompiledPlot.ExplicitY { x -> evalNode(ast, x, 0.0, params) }
             } else if (!ast.containsVar("x")) {
-                CompiledPlot.ExplicitY { x -> evalNode(ast, x, 0.0, params) }
+                CompiledPlot.ExplicitX { y -> evalNode(ast, 0.0, y, params) }
             } else {
                 CompiledPlot.ImplicitXY { x, y -> evalNode(ast, x, y, params) }
             }
@@ -215,9 +218,13 @@ object DesmosPlotCompiler {
                 when (node.fn.lowercase()) {
                     "sin" -> sin(a)
                     "cos" -> cos(a)
-                    "tan" -> {
+                    "tan", "tg" -> {
                         val c = cos(a)
                         if (abs(c) < 1e-15) Double.NaN else tan(a)
+                    }
+                    "cot", "ctg" -> {
+                        val s = sin(a)
+                        if (abs(s) < 1e-15) Double.NaN else cos(a) / s
                     }
                     "asin" -> if (a < -1.0 || a > 1.0) Double.NaN else asin(a)
                     "acos" -> if (a < -1.0 || a > 1.0) Double.NaN else acos(a)
@@ -269,7 +276,7 @@ object DesmosPlotCompiler {
     }
 
     private fun normalizeExpr(str: String): String {
-        var s = str
+        return str
             .replace('х', 'x')
             .replace('Х', 'x')
             .replace('у', 'y')
@@ -282,27 +289,5 @@ object DesmosPlotCompiler {
             .replace("·", "*")
             .replace("×", "*")
             .replace("÷", "/")
-            .replace("√", "sqrt")
-
-        if (s.contains('|')) {
-            val sb = StringBuilder()
-            var inside = false
-            for (ch in s) {
-                if (ch == '|') {
-                    if (!inside) {
-                        sb.append("abs(")
-                        inside = true
-                    } else {
-                        sb.append(")")
-                        inside = false
-                    }
-                } else {
-                    sb.append(ch)
-                }
-            }
-            s = sb.toString()
-        }
-
-        return s
     }
 }

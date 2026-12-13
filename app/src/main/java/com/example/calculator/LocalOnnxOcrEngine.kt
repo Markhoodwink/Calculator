@@ -141,25 +141,34 @@ class LocalOnnxOcrEngine(
     }
 
     fun recognizeWithDebug(source: Bitmap, mode: ScanInputMode = ScanInputMode.PRINTED): OcrRecognitionOutput {
-        ensureInitialized()
+        synchronized(lock) {
+            ensureInitialized()
 
-        val pass1 = performSinglePass(source, mode, softAntiMoirePass = false)
-        val score1 = scoreRecognitionCandidate(pass1.rawLatex, pass1.debugInfo.stoppedByLoopGuard)
+            val pass1 = performSinglePass(source, mode, softAntiMoirePass = false)
+            val score1 = scoreRecognitionCandidate(pass1.rawLatex, pass1.debugInfo.stoppedByLoopGuard)
 
-        if (mode == ScanInputMode.PRINTED && (pass1.debugInfo.stoppedByLoopGuard || score1 <= 50)) {
-            val pass2 = performSinglePass(source, mode, softAntiMoirePass = true)
-            val score2 = scoreRecognitionCandidate(pass2.rawLatex, pass2.debugInfo.stoppedByLoopGuard)
-            if (score2 > score1) {
-                val combinedDebugInfo = pass2.debugInfo.copy(
-                    preprocessMs = pass1.debugInfo.preprocessMs + pass2.debugInfo.preprocessMs,
-                    inferenceMs = pass1.debugInfo.inferenceMs + pass2.debugInfo.inferenceMs,
-                    usedRetry = true
-                )
-                return pass2.copy(debugInfo = combinedDebugInfo)
+            if (mode == ScanInputMode.PRINTED && (pass1.debugInfo.stoppedByLoopGuard || score1 <= 50)) {
+                val pass2 = performSinglePass(source, mode, softAntiMoirePass = true)
+                val score2 = scoreRecognitionCandidate(pass2.rawLatex, pass2.debugInfo.stoppedByLoopGuard)
+                if (score2 > score1) {
+                    if (pass1.preprocessedBitmap !== pass2.preprocessedBitmap && !pass1.preprocessedBitmap.isRecycled) {
+                        pass1.preprocessedBitmap.recycle()
+                    }
+                    val combinedDebugInfo = pass2.debugInfo.copy(
+                        preprocessMs = pass1.debugInfo.preprocessMs + pass2.debugInfo.preprocessMs,
+                        inferenceMs = pass1.debugInfo.inferenceMs + pass2.debugInfo.inferenceMs,
+                        usedRetry = true
+                    )
+                    return pass2.copy(debugInfo = combinedDebugInfo)
+                } else {
+                    if (pass2.preprocessedBitmap !== pass1.preprocessedBitmap && !pass2.preprocessedBitmap.isRecycled) {
+                        pass2.preprocessedBitmap.recycle()
+                    }
+                }
             }
-        }
 
-        return pass1
+            return pass1
+        }
     }
 
     private fun performSinglePass(
@@ -539,6 +548,7 @@ class LocalOnnxOcrEngine(
             } catch (_: Exception) {}
             decoderSession = null
             encoderSession = null
+            tokenizer = null
             ortEnv = null
             isInitialized = false
         }

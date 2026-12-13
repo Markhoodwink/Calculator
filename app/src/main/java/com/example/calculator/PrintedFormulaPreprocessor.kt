@@ -412,10 +412,21 @@ class PrintedFormulaPreprocessor : FormulaImagePreprocessor {
 
     private fun preprocessHandwrittenWithStats(source: Bitmap): PreprocessResult {
         val startMs = System.nanoTime() / 1_000_000L
-        val argbBitmap = if (source.config == Bitmap.Config.ARGB_8888) {
-            source
+        val maxDim = 1024
+        val resizedSource = if (source.width > maxDim || source.height > maxDim) {
+            val scale = minOf(maxDim.toFloat() / source.width, maxDim.toFloat() / source.height)
+            val newW = (source.width * scale).toInt().coerceAtLeast(1)
+            val newH = (source.height * scale).toInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(source, newW, newH, true)
         } else {
-            source.copy(Bitmap.Config.ARGB_8888, true)
+            source
+        }
+        val argbBitmap = if (resizedSource.config == Bitmap.Config.ARGB_8888) {
+            resizedSource
+        } else {
+            val copied = resizedSource.copy(Bitmap.Config.ARGB_8888, true)
+            if (resizedSource !== source && !resizedSource.isRecycled) resizedSource.recycle()
+            copied
         }
 
         val w = argbBitmap.width
@@ -423,6 +434,9 @@ class PrintedFormulaPreprocessor : FormulaImagePreprocessor {
         val totalPixels = w * h
         val pixels = IntArray(totalPixels)
         argbBitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        if (argbBitmap !== source && !argbBitmap.isRecycled) {
+            argbBitmap.recycle()
+        }
 
         // 1. Pen-Friendly Grayscale (NO colored highlight deletion!)
         val luma = FloatArray(totalPixels)
@@ -768,14 +782,14 @@ class PrintedFormulaPreprocessor : FormulaImagePreprocessor {
             Bitmap.createScaledBitmap(processed, targetWidth, targetHeight, true)
         }
 
-        if (processed != bitmap && processed != scaled) {
+        if (processed !== bitmap && processed !== scaled && !processed.isRecycled) {
             processed.recycle()
         }
 
         val totalPixels = targetWidth * targetHeight
         val pixels = IntArray(totalPixels)
         scaled.getPixels(pixels, 0, targetWidth, 0, 0, targetWidth, targetHeight)
-        if (scaled != bitmap && scaled != processed) {
+        if (scaled !== bitmap && !scaled.isRecycled) {
             scaled.recycle()
         }
 

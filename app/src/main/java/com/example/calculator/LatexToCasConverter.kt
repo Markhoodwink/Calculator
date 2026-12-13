@@ -56,16 +56,16 @@ object LatexToCasConverter {
             s = s.dropLast(1).trim()
         }
 
-        // Strip LaTeX layout commands
+        // Strip LaTeX layout commands (word-boundary safe so \bigl/\bigr/\bigtriangleup aren't mangled)
         val layoutCmds = listOf(
             "\\displaystyle", "\\textstyle", "\\limits",
             "\\qquad", "\\quad",
-            "\\,", "\\;", "\\:", "\\!", "~",
-            "\\Bigg", "\\bigg", "\\Big", "\\big"
+            "\\,", "\\;", "\\:", "\\!", "~"
         )
         for (cmd in layoutCmds) {
             s = s.replace(cmd, " ")
         }
+        s = s.replace(Regex("""\\(?:Bigg|bigg|Big|big)[lrm]?(?![a-zA-Z])"""), " ")
 
         // Strip LaTeX environment wrappers
         s = s.replace(Regex("""\\begin\{(?:aligned|align\*?|gathered|equation\*?|matrix|pmatrix|bmatrix)\}"""), " ")
@@ -96,7 +96,8 @@ object LatexToCasConverter {
         // Strip leading task labels
         s = stripLeadingTaskLabel(s)
 
-        // Strip \left and \right layout modifiers (with negative lookahead to preserve \leftarrow, \rightarrow, etc.)
+        // Strip invisible \left. / \right. delimiters first, then \left and \right modifiers
+        s = s.replace(Regex("""\\(?:left|right)\s*\."""), " ")
         s = s.replace(Regex("""\\left(?![a-zA-Z])\s*"""), "")
         s = s.replace(Regex("""\\right(?![a-zA-Z])\s*"""), "")
 
@@ -367,8 +368,19 @@ object LatexToCasConverter {
             }
 
             if (c == '|') {
-                sb.append("|")
-                absOpenCount = if (absOpenCount == 0) 1 else 0
+                val prevNonSpace = sb.trimEnd().lastOrNull()
+                val opSet = setOf('(', '[', '{', '+', '-', '*', '/', '^', '=', ',', '<', '>', '≤', '≥')
+                val isOpeningBar = absOpenCount == 0 || prevNonSpace == null || prevNonSpace in opSet || (prevNonSpace == '|' && absOpenCount > 0)
+                if (isOpeningBar) {
+                    if (prevNonSpace != null && prevNonSpace !in opSet && prevNonSpace != '|') {
+                        sb.append(" * ")
+                    }
+                    sb.append("|")
+                    absOpenCount++
+                } else {
+                    sb.append("|")
+                    absOpenCount = (absOpenCount - 1).coerceAtLeast(0)
+                }
                 i++
                 continue
             }
@@ -419,7 +431,7 @@ object LatexToCasConverter {
         val trimmed = sb.trimEnd()
         if (trimmed.isEmpty()) return
         val lastChar = trimmed.last()
-        if (lastChar == '|' && absOpenCount == 1) {
+        if (lastChar == '|' && absOpenCount > 0) {
             return
         }
         if (lastChar.isDigit() || lastChar.isLetter() || lastChar == ')' || lastChar == ']' || lastChar == '|' || lastChar == 'π') {
@@ -432,7 +444,7 @@ object LatexToCasConverter {
         if (trimmed.isEmpty()) return
         val lastChar = trimmed.last()
 
-        if (lastChar == '|' && absOpenCount == 1) {
+        if (lastChar == '|' && absOpenCount > 0) {
             return
         }
 
@@ -629,9 +641,17 @@ object LatexToCasConverter {
         val startMod = i
         i++
         var depth = 1
+        val opSet = setOf('(', '[', '{', '+', '-', '*', '/', '^', '=', ',', '<', '>', '≤', '≥')
         while (i < s.length && depth > 0) {
             if (s[i] == '|') {
-                depth--
+                var prevIdx = i - 1
+                while (prevIdx > startMod && s[prevIdx].isWhitespace()) prevIdx--
+                val prevCh = if (prevIdx >= startMod) s[prevIdx] else '|'
+                if (prevCh in opSet || prevCh == '|') {
+                    depth++
+                } else {
+                    depth--
+                }
             }
             i++
         }
@@ -684,10 +704,14 @@ object LatexToCasConverter {
         }
 
         val startToken = i
-        if (s[i].isDigit()) {
+        if (s[i] == '-' || s[i] == '+') {
+            val sign = s[i]
+            val (nextArg, nextIdx) = parseArg(s, i + 1)
+            return if (nextArg.isNotEmpty()) Pair("$sign$nextArg", nextIdx) else Pair(sign.toString(), i + 1)
+        } else if (s[i].isDigit()) {
             i++
         } else if (s[i].isLetter()) {
-            while (i < s.length && s[i].isLetter()) i++
+            i++
         } else {
             i++
         }
@@ -810,15 +834,25 @@ object LatexToCasConverter {
                     break
                 }
 
-                val isTrigOrRoot = cmdName in listOf("sin", "cos", "tan", "tg", "cot", "ctg", "arcsin", "arccos", "arctan", "arctg", "sqrt")
+                val isTrig = cmdName in listOf("sin", "cos", "tan", "tg", "cot", "ctg", "arcsin", "arccos", "arctan", "arctg")
+                val isRoot = cmdName == "sqrt"
                 val isLog = cmdName in listOf("log", "ln", "lg")
 
-                if (isTrigOrRoot || (isLog && !isLogFunction)) {
+                if (isTrig || (isRoot && atomCount > 0) || (isLog && !isLogFunction)) {
                     i = cmdStart
                     break
                 }
 
-                if (isLog) {
+                if (isRoot) {
+                    var currI = skipWhitespace(s, i)
+                    if (currI < s.length && s[currI] == '[') {
+                        val (_, nxt) = parseBracketed(s, currI)
+                        currI = nxt
+                    }
+                    val (_, nxt) = parseArg(s, currI)
+                    i = nxt
+                    atomCount++
+                } else if (isLog) {
                     var currI = skipWhitespace(s, i)
                     while (currI < s.length && (s[currI] == '_' || s[currI] == '^')) {
                         val (_, nxt) = parseArg(s, currI + 1)
@@ -841,6 +875,14 @@ object LatexToCasConverter {
                 i++
                 i = skipWhitespace(s, i)
                 if (i < s.length && s[i] == '\\') {
+                    val peekStart = i + 1
+                    var peekEnd = peekStart
+                    while (peekEnd < s.length && s[peekEnd].isLetter()) peekEnd++
+                    val peekCmd = s.substring(peekStart, peekEnd)
+                    if (peekCmd in listOf("sin", "cos", "tan", "tg", "cot", "ctg", "arcsin", "arccos", "arctan", "arctg", "log", "ln", "lg")) {
+                        i = slashIdx
+                        break
+                    }
                     val (_, nxt) = parseArg(s, i)
                     i = nxt
                     atomCount++

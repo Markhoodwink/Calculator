@@ -535,7 +535,9 @@ object Section3DEngine {
             }
         }
 
-        if (uniquePoints.size < 3) {
+        val hasPositiveVertex = poly.vertices.any { f(it) > 1e-5 }
+        val hasNegativeVertex = poly.vertices.any { f(it) < -1e-5 }
+        if (uniquePoints.size < 3 || !hasPositiveVertex || !hasNegativeVertex) {
             return CrossSectionResult(
                 polygonVertices = emptyList(),
                 shapeName = "",

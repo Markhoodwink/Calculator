@@ -18,6 +18,7 @@ class CasEngine {
 
     var isDegreeMode: Boolean = true
     var lastAnswer: String = "0"
+    private var activeTargetVar: String? = null
 
     companion object {
         val PHYSICAL_CONSTANTS: Map<String, Double> = mapOf(
@@ -49,6 +50,10 @@ class CasEngine {
 
         fun isConstant(name: String): Boolean {
             return PHYSICAL_CONSTANTS.containsKey(name)
+        }
+
+        fun isMathConstant(name: String): Boolean {
+            return name == "π" || name == "pi" || name == "e"
         }
 
         fun getConstantValue(name: String): Double? {
@@ -290,7 +295,7 @@ class CasEngine {
         }
 
         data class Variable(val name: String) : Node() {
-            override fun containsVar(name: String) = this.name == name && !isConstant(name)
+            override fun containsVar(name: String) = this.name == name && !isMathConstant(name)
             override fun precedence() = 4
             override fun toExprString() = name
         }
@@ -332,9 +337,8 @@ class CasEngine {
                 }
 
                 return if (canOmitDot) {
-                    // Не добавляем лишних скобок если правая часть — Add/Sub (они уже обёрнуты)
-                    val formattedR = if (r is Add || r is Sub) "($rStr)" else rStr
-                    "$lStr$formattedR"
+                    // rStr уже обёрнут в скобки при precedence < 2 (включая Add/Sub)
+                    "$lStr$rStr"
                 } else {
                     "$lStr · $rStr"
                 }
@@ -411,6 +415,7 @@ class CasEngine {
                     is Node.Pow -> { walk(n.base); walk(n.exp) }
                     is Node.Sqrt -> walk(n.inner)
                     is Node.Func -> walk(n.arg)
+                    is Node.Comb -> { walk(n.n); walk(n.k) }
                     is Node.LogBase -> { walk(n.base); walk(n.arg) }
                     else -> {}
                 }
@@ -971,14 +976,18 @@ class CasEngine {
             is Node.Num -> node
             is Node.Approx -> node
             is Node.Variable -> {
-                val constVal = if (node.name == "π" || node.name == "pi" || node.name.equals("e", ignoreCase = true)) null else getConstantValue(node.name)
-                if (constVal != null) {
-                    if (abs(constVal) in 1e-11..1e11) {
-                        Node.Num(Fraction.fromDouble(constVal))
-                    } else {
-                        node
-                    }
-                } else node
+                if (activeTargetVar != null && node.name == activeTargetVar) {
+                    node
+                } else {
+                    val constVal = if (node.name == "π" || node.name == "pi" || node.name.equals("e", ignoreCase = true)) null else getConstantValue(node.name)
+                    if (constVal != null) {
+                        if (abs(constVal) in 1e-11..1e11) {
+                            Node.Num(Fraction.fromDouble(constVal))
+                        } else {
+                            node
+                        }
+                    } else node
+                }
             }
             is Node.Add -> {
                 val l = simplify(node.l)
@@ -1266,7 +1275,7 @@ class CasEngine {
                     }
                     val d = b.value.toDouble().pow(e.value.toDouble())
                     if (!d.isNaN() && !d.isInfinite()) {
-                        if (abs(d) >= 9e15) return Node.Approx(d)
+                        if (abs(d) >= 9e15 || (abs(d) > 0.0 && abs(d) < 1e-12)) return Node.Approx(d)
                         return Node.Num(Fraction.fromDouble(d))
                     }
                 }
@@ -1318,7 +1327,7 @@ class CasEngine {
                 }
                 if (inner is Node.Pow && inner.exp is Node.Num &&
                     inner.exp.value.num == 2L && inner.exp.value.den == 1L) {
-                    return inner.base
+                    return if (inner.base is Node.Func && inner.base.fn == "abs") inner.base else Node.Func("abs", inner.base)
                 }
                 val triple = tryDenestNestedRadical(inner)
                 if (triple != null) {
@@ -1329,6 +1338,19 @@ class CasEngine {
             }
             is Node.Func -> {
                 val arg = simplify(node.arg)
+                if (node.fn == "abs") {
+                    return when (arg) {
+                        is Node.Num -> Node.Num(
+                            Fraction.fromBigIntegers(
+                                BigInteger.valueOf(arg.value.num).abs(),
+                                BigInteger.valueOf(arg.value.den)
+                            )
+                        )
+                        is Node.Approx -> Node.Approx(abs(arg.value))
+                        is Node.Func -> if (arg.fn == "abs") arg else Node.Func("abs", arg)
+                        else -> Node.Func("abs", arg)
+                    }
+                }
                 val argVal: Double? = when (arg) {
                     is Node.Num -> arg.value.toDouble()
                     is Node.Approx -> arg.value
@@ -1402,6 +1424,7 @@ class CasEngine {
                         "log" -> log10(x)
                         "ln" -> ln(x)
                         "cbrt" -> cbrt(x)
+                        "abs" -> abs(x)
                         else -> Double.NaN
                     }
 
@@ -1506,12 +1529,13 @@ class CasEngine {
     class Parser(input: String, private val ansVal: String = "0") {
         private val src = preprocess(input)
         private var pos = 0
+        private var parseDepth = 0
 
         private fun transformAbsBars(raw: String): String {
             if (!raw.contains("|")) return raw
             val sb = StringBuilder()
             var openAbsDepth = 0
-            val opSet = setOf('(', '+', '-', '*', '/', '^', '=', ',', '<', '>', '≤', '≥')
+            val opSet = setOf('(', '+', '-', '−', '–', '—', '*', '·', '×', '/', '÷', '^', '=', ',', '<', '>', '≤', '≥')
             var i = 0
             while (i < raw.length) {
                 val c = raw[i]
@@ -1554,7 +1578,7 @@ class CasEngine {
                 .replace("ANS", "($cleanAns)")
 
             val supMap = mapOf(
-                '⁰' to '0', '¹' to '1', '²' to '2', '3' to '3', '⁴' to '4',
+                '⁰' to '0', '¹' to '1', '²' to '2', '³' to '3', '⁴' to '4',
                 '⁵' to '5', '⁶' to '6', '⁷' to '7', '⁸' to '8', '⁹' to '9',
                 '⁻' to '-', '⁺' to '+'
             )
@@ -1563,7 +1587,14 @@ class CasEngine {
                 val converted = m.value.map { supMap[it] ?: it }.joinToString("")
                 if (converted.startsWith("-")) "^($converted)" else "^$converted"
             }
-            val s = sWithSup.replace(" ", "")
+            // Научная нотация (1e-5, 1.5E+10, 1.000000e12) до удаления пробелов, чтобы не затрагивать "2e + 3"
+            val sciRegex = Regex("""(?<![A-Za-z_])(\d+(?:\.\d+)?)[eE]([+-]?\d+)(?![A-Za-z_0-9])""")
+            val sWithSci = sciRegex.replace(sWithSup) { m ->
+                val mant = m.groupValues[1]
+                val exp = m.groupValues[2].removePrefix("+")
+                "($mant*10^($exp))"
+            }
+            val s = sWithSci.replace(" ", "")
                 .replace("−", "-")
                 .replace("×", "*")
                 .replace("·", "*")
@@ -1614,6 +1645,16 @@ class CasEngine {
             var i = 0
             while (i < s.length) {
                 val c = s[i]
+                if (s.startsWith("eps0", i) && (i + 4 >= s.length || !isIdentPart(s[i + 4]))) {
+                    sb.append("eps0")
+                    i += 4
+                    continue
+                }
+                if (s.startsWith("mu0", i) && (i + 3 >= s.length || !isIdentPart(s[i + 3]))) {
+                    sb.append("mu0")
+                    i += 3
+                    continue
+                }
                 if (isIdentPart(c)) {
                     val start = i
                     while (i < s.length && isIdentPart(s[i])) {
@@ -1638,11 +1679,14 @@ class CasEngine {
                 sb2.append(c)
                 if (j + 1 < pass1.length) {
                     val next = pass1[j + 1]
+                    val isReservedDigitSuffix =
+                        (c == 's' && next == '0' && j >= 2 && pass1.substring(j - 2, j + 2) == "eps0") ||
+                        (c == 'u' && next == '0' && j >= 1 && pass1.substring(j - 1, j + 2) == "mu0")
                     val isCurrEnd = c.isDigit() || c == ')' || c == '!' || c == '%' || c == 'π' || c in "₀₁₂₃₄₅₆₇₈₉ₐₑₚₒₓ"
                     val isNextStart = next.isLetter() || next == '(' || next == '√' || next == 'π' || next == '_' ||
                             next in "₀₁₂₃₄₅₆₇₈₉ₐₑₚₒₓ" ||
                             (next.isDigit() && (c == ')' || c == '%' || c == '!' || c == 'π' || c.isLetter() || c in "₀₁₂₃₄₅₆₇₈₉ₐₑₚₒₓ"))
-                    if (isCurrEnd && isNextStart) {
+                    if (!isReservedDigitSuffix && isCurrEnd && isNextStart) {
                         sb2.append('*')
                     }
                 }
@@ -1651,7 +1695,7 @@ class CasEngine {
 
             var result = sb2.toString()
 
-            val divRegex = Regex("""/(\\d+\\*([a-zA-Z]\\*)*[a-zA-Z])""")
+            val divRegex = Regex("""/(\d+\*([a-zA-Z]\*)*[a-zA-Z])""")
             result = divRegex.replace(result) { match ->
                 "/(" + match.groupValues[1] + ")"
             }
@@ -1715,6 +1759,16 @@ class CasEngine {
 
         private fun parseFactor(): Node {
             if (pos >= src.length) throw IllegalArgumentException("Незавершенное выражение")
+            if (++parseDepth > 128) throw IllegalArgumentException("Слишком глубокая вложенность выражения")
+            try {
+                return parseFactorInner()
+            } finally {
+                parseDepth--
+            }
+        }
+
+        private fun parseFactorInner(): Node {
+            if (pos >= src.length) throw IllegalArgumentException("Незавершенное выражение")
 
             if (src[pos] == '-') {
                 pos++
@@ -1755,6 +1809,10 @@ class CasEngine {
                     while (pos < src.length && src[pos].isDigit()) pos++
                 }
                 val token = src.substring(start, pos)
+                val asDouble = token.toDoubleOrNull()
+                if (asDouble != null && (abs(asDouble) >= 9e15 || (abs(asDouble) > 0.0 && abs(asDouble) < 1e-12))) {
+                    return Node.Approx(asDouble)
+                }
                 return if (hasDot) {
                     Node.Num(Fraction.fromDecimalString(token))
                 } else {
@@ -2315,7 +2373,8 @@ class CasEngine {
             }
 
             val ast = Parser(trimmed, lastAnswer).parse()
-            if (hasPhysicalConstant(ast)) {
+            val astVars = ast.collectVars()
+            if (hasPhysicalConstant(ast) && astVars.all { isConstant(it) }) {
                 val d = evalNodeAtX(ast, 0.0)
                 if (!d.isNaN() && !d.isInfinite()) {
                     val str = Fraction.formatDoubleNorm1(d)
@@ -4091,9 +4150,12 @@ class CasEngine {
     }
 
     fun isolateVariableFull(equation: String, targetVar: String = "x", depth: Int = 0): SolveResult {
+        if (depth > 8) return SolveResult("Слишком глубокая рекурсия при решении", null)
         var origLeft: Node? = null
         var origRight: Node? = null
         var target = targetVar.trim().ifEmpty { "x" }
+        val prevTargetVar = activeTargetVar
+        activeTargetVar = target
         return try {
             target = targetVar.trim().ifEmpty { "x" }
 
@@ -4103,17 +4165,48 @@ class CasEngine {
                 .replace("·", "*")
                 .replace("−", "-")
 
-            // Если целевая переменная 'x' и уравнение содержит тригонометрию, делегируем в TrigSolverEngine
-            val lowerEq = normalizedEq.lowercase()
-            if (target == "x" && (lowerEq.contains("sin") || lowerEq.contains("cos") ||
-                        lowerEq.contains("tan") || lowerEq.contains("tg") ||
-                        lowerEq.contains("cot") || lowerEq.contains("ctg"))) {
+            val parts = normalizedEq.split("=")
+            val leftRaw = parts[0].trim()
+            val rightRaw = if (parts.size >= 2 && parts[1].isNotBlank()) parts[1].trim() else "0"
+
+            val leftAst = Parser(leftRaw, lastAnswer).parse()
+            val rightAst = Parser(rightRaw, lastAnswer).parse()
+
+            fun containsTrigOfVar(n: Node, v: String): Boolean = when (n) {
+                is Node.Func -> (n.fn.lowercase() in setOf("sin", "cos", "tan", "tg", "cot", "ctg") && n.arg.containsVar(v)) || containsTrigOfVar(n.arg, v)
+                is Node.Add -> containsTrigOfVar(n.l, v) || containsTrigOfVar(n.r, v)
+                is Node.Sub -> containsTrigOfVar(n.l, v) || containsTrigOfVar(n.r, v)
+                is Node.Mul -> containsTrigOfVar(n.l, v) || containsTrigOfVar(n.r, v)
+                is Node.Div -> containsTrigOfVar(n.l, v) || containsTrigOfVar(n.r, v)
+                is Node.Pow -> containsTrigOfVar(n.base, v) || containsTrigOfVar(n.exp, v)
+                is Node.Sqrt -> containsTrigOfVar(n.inner, v)
+                is Node.Comb -> containsTrigOfVar(n.n, v) || containsTrigOfVar(n.k, v)
+                is Node.LogBase -> containsTrigOfVar(n.base, v) || containsTrigOfVar(n.arg, v)
+                else -> false
+            }
+
+            fun containsVarOutsideTrig(n: Node, v: String): Boolean = when (n) {
+                is Node.Variable -> n.containsVar(v)
+                is Node.Func -> if (n.fn.lowercase() in setOf("sin", "cos", "tan", "tg", "cot", "ctg")) false else containsVarOutsideTrig(n.arg, v)
+                is Node.Add -> containsVarOutsideTrig(n.l, v) || containsVarOutsideTrig(n.r, v)
+                is Node.Sub -> containsVarOutsideTrig(n.l, v) || containsVarOutsideTrig(n.r, v)
+                is Node.Mul -> containsVarOutsideTrig(n.l, v) || containsVarOutsideTrig(n.r, v)
+                is Node.Div -> containsVarOutsideTrig(n.l, v) || containsVarOutsideTrig(n.r, v)
+                is Node.Pow -> containsVarOutsideTrig(n.base, v) || containsVarOutsideTrig(n.exp, v)
+                is Node.Sqrt -> containsVarOutsideTrig(n.inner, v)
+                is Node.Comb -> containsVarOutsideTrig(n.n, v) || containsVarOutsideTrig(n.k, v)
+                is Node.LogBase -> containsVarOutsideTrig(n.base, v) || containsVarOutsideTrig(n.arg, v)
+                else -> false
+            }
+
+            // Делегируем в TrigSolverEngine только если переменная 'x' действительно под тригонометрической функцией
+            if (target == "x" && (containsTrigOfVar(leftAst, target) || containsTrigOfVar(rightAst, target))) {
                 val trigRes = TrigSolverEngine.solve(normalizedEq, casEngine = this)
                 val casSteps = trigRes.detailedSteps.map { CasStep(it.section, it.title, it.formula, it.explanation) }
                 if (trigRes.generalSolutions.isNotEmpty()) {
                     val display = trigRes.generalSolutions.joinToString(";  ") { it.displayFormula }
                     return SolveResult(display, null, trigRes.steps, detailedSteps = casSteps)
-                } else {
+                } else if (!containsVarOutsideTrig(leftAst, target) && !containsVarOutsideTrig(rightAst, target)) {
                     val err = trigRes.errorMessage ?: "Нет действительных корней"
                     val fallbackSteps = if (casSteps.isNotEmpty()) casSteps else listOf(
                         CasStep("Ответ", "Записываем ответ", err, "Уравнение не имеет решений на множестве действительных чисел.")
@@ -4122,21 +4215,14 @@ class CasEngine {
                 }
             }
 
-            val parts = normalizedEq.split("=")
-            val leftRaw = parts[0].trim()
-            val rightRaw = if (parts.size >= 2 && parts[1].isNotBlank()) parts[1].trim() else "0"
-
-            val leftAst = Parser(leftRaw, lastAnswer).parse()
-            val rightAst = Parser(rightRaw, lastAnswer).parse()
-
             if (!leftAst.containsVar(target) && !rightAst.containsVar(target)) {
                 return SolveResult("Переменная '$target' не найдена", null)
             }
 
             val detailedSteps = mutableListOf<CasStep>()
 
-            val origLeft = leftAst
-            val origRight = rightAst
+            origLeft = leftAst
+            origRight = rightAst
 
             val (currentLeft, leftChanged) = transformReciprocalLogs(leftAst, target)
             val (currentRight, rightChanged) = transformReciprocalLogs(rightAst, target)
@@ -4208,7 +4294,7 @@ class CasEngine {
                     return SolveResult("Нет действительных корней", null, detailedSteps.map { "${it.badge}: ${it.title} → ${it.formula}" }, detailedSteps = detailedSteps)
                 }
                 if (abs(rVal) <= 1e-9) {
-                    return isolateVariableFull("${leftAst.base.toExprString()} = 0", target)
+                    return isolateVariableFull("${leftAst.base.toExprString()} = 0", target, depth + 1)
                 }
                 val fracRight = (rightAst as? Node.Num)?.value
                 val exactRoot = if (fracRight != null) exactNthRoot(fracRight, n) else null
@@ -4918,11 +5004,11 @@ class CasEngine {
                 return SolveResult("Не удалось выразить '$target'", null)
             }
 
-            val candVal = evalNodeAtX(cleanRight, 0.0)
+            val candVal = evalNodeAtVar(cleanRight, target, 0.0)
 
             if (needRootCheck && !candVal.isNaN()) {
-                val lhsVal = evalNodeAtX(leftAst, candVal)
-                val rhsVal = evalNodeAtX(rightAst, candVal)
+                val lhsVal = evalNodeAtVar(leftAst, target, candVal)
+                val rhsVal = evalNodeAtVar(rightAst, target, candVal)
                 if (lhsVal.isNaN() || rhsVal.isNaN() || abs(lhsVal - rhsVal) > 1e-4) {
                     detailedSteps.add(CasStep("ОДЗ", "Проверка корня", "$target = ${cleanRight.toExprString()} — посторонний корень", "При данной подстановке исходное уравнение не выполняется."))
                     detailedSteps.add(CasStep("Ответ", "Записываем ответ", "Нет действительных корней", "Уравнение не имеет решений."))
@@ -4932,7 +5018,7 @@ class CasEngine {
 
             for (argNode in odzCheckNodes) {
                 if (!candVal.isNaN()) {
-                    val argVal = evalNodeAtX(argNode, candVal)
+                    val argVal = evalNodeAtVar(argNode, target, candVal)
                     if (argVal.isNaN() || argVal <= 1e-9) {
                         detailedSteps.add(CasStep("ОДЗ", "Проверка ОДЗ логарифма", "$target = ${cleanRight.toExprString()} — посторонний корень", "Подлогарифмическое выражение должно быть строго больше нуля."))
                         detailedSteps.add(CasStep("Ответ", "Записываем ответ", "Нет действительных корней", "Уравнение не имеет решений."))
@@ -4967,6 +5053,8 @@ class CasEngine {
             }
 
             SolveResult("Ошибка: ${e.message ?: "Не удалось решить уравнение"}", null)
+        } finally {
+            activeTargetVar = prevTargetVar
         }
     }
 
@@ -5009,19 +5097,27 @@ class CasEngine {
             return Fraction.fromDecimalString(s)
         }
 
-        // Простое выражение через Parser и simplify
+        // Простое выражение через Parser и simplify (без изменения lastAnswer)
+        val savedAns = lastAnswer
         return try {
-            val ast = Parser(s, lastAnswer).parse()
+            val ast = Parser(s, savedAns).parse()
             val simplified = simplify(ast)
-            if (simplified is Node.Num) {
-                simplified.value
-            } else {
-                val evalRes = evaluateFull(s)
-                evalRes.exactFraction ?: Fraction.fromDouble(s.toDoubleOrNull() ?: 0.0)
+            when (simplified) {
+                is Node.Num -> simplified.value
+                is Node.Approx -> Fraction.fromDouble(simplified.value)
+                else -> {
+                    val evalRes = evaluateFull(s, includeSteps = false)
+                    evalRes.exactFraction ?: throw IllegalArgumentException("Некорректное значение ячейки: '$raw'")
+                }
             }
+        } catch (e: ArithmeticException) {
+            throw e
+        } catch (e: IllegalArgumentException) {
+            throw e
         } catch (_: Exception) {
-            val d = s.toDoubleOrNull() ?: 0.0
-            Fraction.fromDouble(d)
+            throw IllegalArgumentException("Некорректное значение ячейки: '$raw'")
+        } finally {
+            lastAnswer = savedAns
         }
     }
 
@@ -5196,12 +5292,11 @@ class CasEngine {
             is Node.Num -> node.value.toDouble()
             is Node.Approx -> node.value
             is Node.Variable -> {
-                val constVal = getConstantValue(node.name)
-                if (constVal != null) {
-                    constVal
-                } else when (node.name.lowercase()) {
-                    varName.lowercase() -> value
-                    else -> Double.NaN
+                if (node.name.equals(varName, ignoreCase = true) && !isMathConstant(node.name)) {
+                    value
+                } else {
+                    val constVal = getConstantValue(node.name)
+                    constVal ?: Double.NaN
                 }
             }
             is Node.Add -> evalNodeAtVar(node.l, varName, value) + evalNodeAtVar(node.r, varName, value)

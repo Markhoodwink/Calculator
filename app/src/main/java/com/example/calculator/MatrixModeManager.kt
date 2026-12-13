@@ -218,6 +218,7 @@ class MatrixModeManager(
             cell.setTextColor(if (isDark) Color.parseColor("#F8FAFC") else Color.parseColor("#0F172A"))
             cell.setHintTextColor(if (isDark) Color.parseColor("#475569") else Color.parseColor("#94A3B8"))
         }
+        lastResult?.let { renderResult(it) }
     }
 
     private fun rebuildGrid() {
@@ -389,6 +390,10 @@ class MatrixModeManager(
     private fun renderResult(result: MatrixResult) {
         containerMatrixResult.removeAllViews()
         val context = rootLayout.context
+        val isDark = ThemeManager.isDarkTheme(context)
+        val primaryTextColor = if (isDark) ThemeManager.COLOR_DARK_TEXT_PRIMARY else ThemeManager.COLOR_LIGHT_TEXT_PRIMARY
+        val cellBgColor = if (isDark) ThemeManager.COLOR_DARK_INPUT else ThemeManager.COLOR_LIGHT_INPUT
+        val cellBorderColor = if (isDark) Color.parseColor("#475569") else ThemeManager.COLOR_LIGHT_BORDER
         val density = rootLayout.resources.displayMetrics.density
         val dp = { value: Float -> (value * density).toInt() }
 
@@ -399,7 +404,7 @@ class MatrixModeManager(
                     text = result.formatted
                     textSize = 20f
                     setTypeface(null, Typeface.BOLD)
-                    setTextColor(Color.parseColor("#F8FAFC"))
+                    setTextColor(primaryTextColor)
                     setPadding(dp(4f), dp(4f), dp(4f), dp(4f))
                 }
                 containerMatrixResult.addView(tv)
@@ -422,13 +427,13 @@ class MatrixModeManager(
                             text = cellText
                             textSize = 15f
                             setTypeface(null, Typeface.BOLD)
-                            setTextColor(Color.parseColor("#F8FAFC"))
+                            setTextColor(primaryTextColor)
                             gravity = Gravity.CENTER
                             background = GradientDrawable().apply {
                               shape = GradientDrawable.RECTANGLE
-                              setColor(Color.parseColor("#0F172A"))
+                              setColor(cellBgColor)
                               cornerRadius = 6f * density
-                              setStroke((1f * density).toInt(), Color.parseColor("#475569"))
+                              setStroke((1f * density).toInt(), cellBorderColor)
                             }
                             layoutParams = LinearLayout.LayoutParams(0, dp(36f), 1f).apply {
                                 setMargins(dp(2f), 0, dp(2f), 0)

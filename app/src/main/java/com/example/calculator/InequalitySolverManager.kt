@@ -209,6 +209,7 @@ class InequalitySolverManager(
     }
 
     fun clearAll() {
+        requestCounter.incrementAndGet()
         ineqCasioDisplay.clearAll()
         ineqNumberLineView.clear()
         tvIneqAnswer.text = ""
@@ -231,6 +232,7 @@ class InequalitySolverManager(
         ineqCasioDisplay.autoCloseUnclosedParens()
         val expr = ineqCasioDisplay.getRawExpression().trim()
         if (expr.isEmpty()) {
+            requestCounter.incrementAndGet()
             ineqNumberLineView.clear()
             tvIneqAnswer.text = "Введите неравенство"
             tvIneqOdz.text = ""
@@ -422,6 +424,8 @@ class InequalitySolverManager(
     }
 
     fun cleanup() {
+        requestCounter.incrementAndGet()
+        mainHandler.removeCallbacksAndMessages(null)
         executor.shutdownNow()
     }
 }

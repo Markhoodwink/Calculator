@@ -165,8 +165,9 @@ class Section3DView @JvmOverloads constructor(
     private fun spToPx(sp: Float): Float = sp * resources.displayMetrics.scaledDensity
 
     fun setSelectedPoints(points: List<Section3DEngine.SnapPoint3D>, activeIndex: Int = -1) {
+        val copy = points.take(3)
         selectedPoints.clear()
-        selectedPoints.addAll(points.take(3))
+        selectedPoints.addAll(copy)
         activePointIndex = if (activeIndex in 0 until selectedPoints.size) {
             activeIndex
         } else {
@@ -266,6 +267,7 @@ class Section3DView @JvmOverloads constructor(
 
                     if (distFromDown > touchSlop) {
                         isDragging = true
+                        parent?.requestDisallowInterceptTouchEvent(true)
                     }
 
                     if (isDragging) {
@@ -278,6 +280,7 @@ class Section3DView @JvmOverloads constructor(
                 }
             }
             MotionEvent.ACTION_UP -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
                 if (!isDragging && !wasScaling) {
                     performClick()
                     handleTap(event.x, event.y)
@@ -285,8 +288,14 @@ class Section3DView @JvmOverloads constructor(
                 isDragging = false
                 wasScaling = false
             }
+            MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                isDragging = false
+                wasScaling = false
+            }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 wasScaling = true
+                parent?.requestDisallowInterceptTouchEvent(true)
             }
         }
         return true

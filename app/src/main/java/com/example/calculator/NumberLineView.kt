@@ -554,14 +554,19 @@ class NumberLineView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = touchStartX - event.x
-                if (abs(dx) > touchSlop || isDragging) {
-                    isDragging = true
+                val dy = touchStartY - event.y
+                if ((!isDragging && abs(dx) > touchSlop && abs(dx) >= abs(dy)) || isDragging) {
+                    if (!isDragging) {
+                        isDragging = true
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
                     scrollXOffset = (initialScrollX + dx).coerceIn(0f, maxScrollX)
                     invalidate()
                 }
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
                 if (!isDragging) {
                     val contentX = event.x + scrollXOffset
                     val touchY = event.y
@@ -612,6 +617,12 @@ class NumberLineView @JvmOverloads constructor(
                     selectedInterval = null
                     invalidate()
                 }
+                isDragging = false
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                isDragging = false
                 return true
             }
         }
