@@ -56,7 +56,10 @@ def api_json(method: str, path: str, body: dict | None = None, token: str | None
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             err_body = e.read().decode("utf-8", errors="replace")
-            if e.code == 429 and attempt < 3:
+            is_moderation_limit = (
+                e.code == 429 and ("модерац" in err_body.lower() or "лимит" in err_body.lower())
+            )
+            if e.code == 429 and not is_moderation_limit and attempt < 3:
                 retry_after = e.headers.get("Retry-After")
                 default_waits = [15, 35, 65]
                 wait_sec = default_waits[attempt]
@@ -170,16 +173,27 @@ def main() -> int:
 
     # 4. Optional commit to moderation
     if publish_commit:
-        time.sleep(5)
-        commit_resp = api_json(
-            "POST",
-            f"/public/v1/application/{package_name}/version/{version_id}/commit?priorityUpdate=0",
-            body=None,
-            token=token,
-        )
-        if commit_resp.get("code") != "OK":
-            raise RuntimeError(f"RuStore commit failed: {commit_resp}")
-        print(f"Submitted RuStore versionId={version_id} to moderation.")
+        time.sleep(3)
+        try:
+            commit_resp = api_json(
+                "POST",
+                f"/public/v1/application/{package_name}/version/{version_id}/commit?priorityUpdate=0",
+                body=None,
+                token=token,
+            )
+            if commit_resp.get("code") != "OK":
+                raise RuntimeError(f"RuStore commit failed: {commit_resp}")
+            print(f"Submitted RuStore versionId={version_id} to moderation.")
+        except RuntimeError as commit_err:
+            msg = str(commit_err)
+            if "HTTP 429" in msg and ("модерац" in msg.lower() or "лимит" in msg.lower()):
+                print(
+                    f"::warning::RuStore draft versionId={version_id} with APK is uploaded, "
+                    "but /commit was skipped because another app/version is currently in moderation. "
+                    "Re-run this workflow once current moderation completes."
+                )
+                return 0
+            raise
     else:
         print(f"Left RuStore versionId={version_id} as DRAFT (RUSTORE_PUBLISH=false).")
 

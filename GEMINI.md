@@ -51,3 +51,7 @@
   - Check `adb devices` before running ADB commands.
   - If `emulator-5554` is online, install via `adb -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk`, launch `com.example.calculator/.MainActivity`, and verify zero runtime errors via `adb -s emulator-5554 logcat -d AndroidRuntime:E *:S`.
   - If `emulator-5554` is not running, skip ADB installation cleanly without hanging or waiting.
+
+## 7. Release & RuStore Publishing
+- Automated releases to **GitHub Releases** and **RuStore** run via `.github/workflows/release.yml` + `.github/scripts/rustore_upload.py` on `v*` tags.
+- Before releasing or troubleshooting RuStore/signing CI, read `docs/RUSTORE_RELEASE_GUIDE.md`.
