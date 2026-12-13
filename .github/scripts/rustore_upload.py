@@ -57,8 +57,15 @@ def api_json(method: str, path: str, body: dict | None = None, token: str | None
         except urllib.error.HTTPError as e:
             err_body = e.read().decode("utf-8", errors="replace")
             if e.code == 429 and attempt < 3:
-                wait_sec = 10 * (attempt + 1)
-                print(f"HTTP 429 on {method} {path}; retrying in {wait_sec}s...")
+                retry_after = e.headers.get("Retry-After")
+                default_waits = [15, 35, 65]
+                wait_sec = default_waits[attempt]
+                if retry_after and retry_after.strip().isdigit():
+                    wait_sec = max(wait_sec, min(int(retry_after.strip()) + 2, 120))
+                print(
+                    f"HTTP 429 on {method} {path} (Retry-After={retry_after}, body={err_body}); "
+                    f"retrying in {wait_sec}s..."
+                )
                 time.sleep(wait_sec)
                 continue
             raise RuntimeError(f"HTTP {e.code} on {method} {path}: {err_body}") from e
@@ -163,11 +170,11 @@ def main() -> int:
 
     # 4. Optional commit to moderation
     if publish_commit:
-        time.sleep(3)
+        time.sleep(5)
         commit_resp = api_json(
             "POST",
             f"/public/v1/application/{package_name}/version/{version_id}/commit?priorityUpdate=0",
-            body={},
+            body=None,
             token=token,
         )
         if commit_resp.get("code") != "OK":

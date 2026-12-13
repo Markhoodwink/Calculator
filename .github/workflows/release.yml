@@ -110,17 +110,6 @@ jobs:
         env:
           REF_NAME: ${{ github.ref_name }}
 
-      - name: Publish to RuStore via Public API
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          RUSTORE_KEY_ID: ${{ secrets.RUSTORE_KEY_ID }}
-          RUSTORE_PRIVATE_KEY: ${{ secrets.RUSTORE_PRIVATE_KEY }}
-          RUSTORE_PACKAGE_NAME: io.github.markhoodwink.mbcal
-          RUSTORE_APK_PATH: MB-CAL-${{ github.ref_name }}-rustore.apk
-          RUSTORE_WHATS_NEW_FILE: release_notes.md
-          RUSTORE_PUBLISH: "true"
-        run: python3 .github/scripts/rustore_upload.py
-
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -131,3 +120,14 @@ jobs:
           generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish to RuStore via Public API
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          RUSTORE_KEY_ID: ${{ secrets.RUSTORE_KEY_ID }}
+          RUSTORE_PRIVATE_KEY: ${{ secrets.RUSTORE_PRIVATE_KEY }}
+          RUSTORE_PACKAGE_NAME: io.github.markhoodwink.mbcal
+          RUSTORE_APK_PATH: MB-CAL-${{ github.ref_name }}-rustore.apk
+          RUSTORE_WHATS_NEW_FILE: release_notes.md
+          RUSTORE_PUBLISH: "true"
+        run: python3 .github/scripts/rustore_upload.py
