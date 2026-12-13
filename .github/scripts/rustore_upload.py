@@ -91,17 +91,30 @@ def main() -> int:
     token = auth_resp["body"]["jwe"]
     print("RuStore auth succeeded.")
 
-    # 2. Create draft version (inherits existing store metadata)
-    draft_resp = api_json(
-        "POST",
-        f"/public/v1/application/{package_name}/version",
-        {"whatsNew": whats_new},
-        token=token,
-    )
-    if draft_resp.get("code") != "OK":
-        raise RuntimeError(f"RuStore draft creation failed: {draft_resp}")
-    version_id = draft_resp["body"]
-    print(f"Created RuStore draft versionId={version_id}")
+    # 2. Create draft version (inherits existing store metadata), or reuse existing draft if one already exists
+    try:
+        draft_resp = api_json(
+            "POST",
+            f"/public/v1/application/{package_name}/version",
+            {"whatsNew": whats_new},
+            token=token,
+        )
+        if draft_resp.get("code") != "OK":
+            raise RuntimeError(f"RuStore draft creation failed: {draft_resp}")
+        version_id = draft_resp["body"]
+        print(f"Created RuStore draft versionId={version_id}")
+    except Exception as create_err:
+        print(f"Draft creation returned error ({create_err}); checking for existing DRAFT...")
+        list_resp = api_json(
+            "GET",
+            f"/public/v1/application/{package_name}/version?versionStatuses=DRAFT",
+            token=token,
+        )
+        content = (list_resp.get("body") or {}).get("content") or []
+        if not content:
+            raise create_err
+        version_id = content[0]["versionId"]
+        print(f"Reusing existing RuStore draft versionId={version_id}")
 
     # 3. Upload APK to draft
     upload_url = (
